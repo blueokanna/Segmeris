@@ -1733,11 +1733,7 @@ fn run_ytdlp_site_pipeline(
         .ok_or_else(|| anyhow!("yt-dlp completed without producing an output file"))?;
 
     if requires_reencode {
-        emit_progress(
-            &reporter,
-            "yt-dlp finished; preparing hardware transcode",
-            0.88,
-        );
+        emit_progress(&reporter, "yt-dlp finished, preparing transcode", 0.88);
         transcode_input_to_output(
             &downloaded_path,
             output,
@@ -2630,7 +2626,7 @@ pub(crate) fn run_hls_pipeline(
             check_pb.finish_with_message("Selected Android MediaCodec backend");
             emit_progress(
                 reporter,
-                "Selected hardware encoder: Android MediaCodec",
+                "Selected transcoder backend: Android MediaCodec",
                 0.03,
             );
         }
@@ -4867,7 +4863,7 @@ fn merge_media_streams(
             let rescue_encode = |target: &str, requested_video_bitrate: u32| -> Result<()> {
                 emit_progress(
                     &reporter,
-                    "MediaMuxer could not package the source streams; re-encoding the video with the hardware encoder",
+                    "MediaMuxer could not package the source streams, re-encoding video with MediaCodec",
                     0.9,
                 );
                 let rescue_video = video_path.with_file_name(format!(
@@ -4931,7 +4927,7 @@ fn merge_media_streams(
                     warn!("Android MediaMuxer preparation failed: {}", error);
                     preparation_error = Some(error.to_string());
                 } else {
-                    emit_progress(&reporter, "Using Android MediaCodec hardware encoder", 0.93);
+                    emit_progress(&reporter, "Using Android MediaCodec encoder", 0.93);
                     let transcode_result = transcoder.transcode(
                         mux_input.to_string_lossy().as_ref(),
                         output_path,
@@ -4943,7 +4939,7 @@ fn merge_media_streams(
                     match transcode_result {
                         Ok(()) => return Ok(()),
                         Err(error) => {
-                            warn!("Android MediaCodec hardware encode failed: {}", error);
+                            warn!("Android MediaCodec encode failed: {}", error);
                             let _ = std::fs::remove_file(output_path);
                             preparation_error = Some(error.to_string());
                         }
@@ -5831,12 +5827,8 @@ fn convert_to_mp4(
         }
         TranscoderKind::AndroidHardware => {
             if video_bitrate > 0 || audio_bitrate > 0 {
-                info!("Using Android MediaCodec hardware encoder");
-                emit_progress(
-                    &reporter,
-                    "Using Android MediaCodec hardware encoder",
-                    0.955,
-                );
+                info!("Using Android MediaCodec encoder");
+                emit_progress(&reporter, "Using Android MediaCodec encoder", 0.955);
             } else {
                 info!("Using Android MediaMuxer with MediaCodec fallback");
                 emit_progress(
@@ -5854,11 +5846,11 @@ fn convert_to_mp4(
                 expected_duration,
                 &convert_pb,
             )?;
-            convert_pb.finish_with_message("Android hardware transcode complete");
+            convert_pb.finish_with_message("Android MediaCodec processing complete");
             info!("Output file: {}", output_path);
 
             let out_meta = std::fs::metadata(output_path)
-                .context("Transcode output file not found after Android hardware transcode")?;
+                .context("Transcode output file not found after Android MediaCodec processing")?;
             if out_meta.len() < 1024 {
                 bail!(
                     "Transcode output file is too small ({} bytes), likely corrupted",

@@ -107,7 +107,7 @@ object MediaTranscoder {
                 File(outputPath).delete()
                 Log.w(
                         TAG,
-                        "Remux failed, empty or truncated output, falling back to hardware transcode"
+                        "Remux failed, empty or truncated output, falling back to MediaCodec"
                 )
                 Log.w(
                         TAG,
@@ -122,11 +122,11 @@ object MediaTranscoder {
                             verifyOutput(outputPath) &&
                             verifyDuration(outputPath, requiredDurationMs, "transcode")
             ) {
-                Log.i(TAG, "✅ Hardware transcode succeeded: ${File(outputPath).length()} bytes")
+                Log.i(TAG, "MediaCodec transcode succeeded: ${File(outputPath).length()} bytes")
                 return true
             }
             File(outputPath).delete()
-            Log.e(TAG, "Hardware transcode failed, produced empty output, or output was truncated")
+            Log.e(TAG, "MediaCodec transcode failed, produced empty output, or output was truncated")
             return false
         } catch (e: Exception) {
             Log.e(TAG, "transcode exception: ${e.message}", e)
@@ -291,7 +291,7 @@ object MediaTranscoder {
             File(outputPath).delete()
             Log.w(
                     TAG,
-                    "Segment remux failed, empty or truncated output; falling back to hardware transcode"
+                    "Segment remux failed, empty or truncated output, falling back to MediaCodec"
             )
             Log.w(
                     TAG,
@@ -314,7 +314,7 @@ object MediaTranscoder {
                         verifyOutput(outputPath) &&
                         verifyDuration(outputPath, expectedDurationMs, "transcode")
         ) {
-            Log.i(TAG, "✅ Segment hardware transcode succeeded: ${File(outputPath).length()} bytes")
+            Log.i(TAG, "Segment MediaCodec transcode succeeded: ${File(outputPath).length()} bytes")
             return true
         }
         File(outputPath).delete()
@@ -413,17 +413,13 @@ object MediaTranscoder {
             var firstPts = Long.MAX_VALUE
             var lastPts = Long.MIN_VALUE
             var frames = 0
-            val scratch = ByteBuffer.allocateDirect(4 * 1024 * 1024)
             while (frames < 900) {
-                val sz = ext.readSampleData(scratch, 0)
-                if (sz < 0) break
                 val pts = ext.sampleTime
-                if (pts >= 0) {
-                    if (pts < firstPts) firstPts = pts
-                    if (pts > lastPts) lastPts = pts
-                    frames++
-                }
-                ext.advance()
+                if (pts < 0) break
+                if (pts < firstPts) firstPts = pts
+                if (pts > lastPts) lastPts = pts
+                frames++
+                if (!ext.advance()) break
             }
             if (frames >= 5 && lastPts > firstPts) {
                 val durationUs = lastPts - firstPts
@@ -440,8 +436,24 @@ object MediaTranscoder {
         }
     }
 
+    // In decode order consecutive reference frames can be several presentation
+    // intervals apart. Include the backward B-frame steps when measuring cadence.
+    private class SampleInterval {
+        private var previous = Long.MIN_VALUE
+        var stepUs = 0L
+            private set
+
+        fun observe(pts: Long) {
+            if (previous != Long.MIN_VALUE) {
+                val delta = kotlin.math.abs(pts - previous)
+                if (delta > 0 && (stepUs == 0L || delta < stepUs)) stepUs = delta
+            }
+            previous = pts
+        }
+    }
+
     /**
-     * Maps decode-order source PTS into a continuous feed timeline.
+     * Maps decode-order source PTS into a continuous feed timeline for a single file.
      *
      * A B-frame stream stores samples in decode order, so consecutive sampleTime values
      * legitimately step backward inside each GOP. The decoder reorders to presentation order by
@@ -455,23 +467,17 @@ object MediaTranscoder {
         private var offsetUs = 0L
         private var maxFedUs = Long.MIN_VALUE
 
-        /** Smallest positive step between two fed samples (the real frame interval). */
-        private var minStepUs = 0L
+        private val interval = SampleInterval()
 
         fun next(rawUs: Long): Long {
             val raw = if (rawUs < 0) 0L else rawUs
-            val resetThresholdUs = maxOf(SEGMENT_RESET_US, 20L * minStepUs)
+            val resetThresholdUs = maxOf(SEGMENT_RESET_US, 20L * interval.stepUs)
             if (maxFedUs != Long.MIN_VALUE && raw + offsetUs < maxFedUs - resetThresholdUs) {
-                offsetUs = maxFedUs + minStepUs - raw
+                offsetUs = maxFedUs + interval.stepUs - raw
             }
             val fed = raw + offsetUs
-            if (fed > maxFedUs) {
-                if (maxFedUs != Long.MIN_VALUE) {
-                    val step = fed - maxFedUs
-                    if (minStepUs == 0L || step < minStepUs) minStepUs = step
-                }
-                maxFedUs = fed
-            }
+            interval.observe(fed)
+            maxFedUs = maxOf(maxFedUs, fed)
             return fed
         }
 
@@ -505,7 +511,7 @@ object MediaTranscoder {
     ) {
         private val segmentLifts = ArrayList<Long>()
         private var measuredEndUs = Long.MIN_VALUE
-        private var minStepUs = 0L
+        private var interval = SampleInterval()
 
         /**
          * Lift that puts segment [index] right after the previous one when the source restarted its
@@ -524,25 +530,21 @@ object MediaTranscoder {
             val head = headUs - originUs
             val endUs =
                     if (measuredEndUs == Long.MIN_VALUE) Long.MIN_VALUE
-                    else measuredEndUs + minStepUs
+                    else measuredEndUs + interval.stepUs.coerceAtLeast(1L)
             val lift = if (endUs == Long.MIN_VALUE || (!discontinuity && head >= endUs)) 0L else endUs - head
             if (!measure) {
                 return lift
             }
             measuredEndUs = head + lift
-            minStepUs = 0L
+            interval = SampleInterval()
             segmentLifts.add(lift)
             return lift
         }
 
         /** Records the highest timestamp written for the segment in progress. */
         fun observe(ptsUs: Long) {
-            if (ptsUs <= measuredEndUs) return
-            if (measuredEndUs != Long.MIN_VALUE) {
-                val step = ptsUs - measuredEndUs
-                if (minStepUs == 0L || step < minStepUs) minStepUs = step
-            }
-            measuredEndUs = ptsUs
+            interval.observe(ptsUs)
+            measuredEndUs = maxOf(measuredEndUs, ptsUs)
         }
     }
 
@@ -643,20 +645,24 @@ object MediaTranscoder {
     /** The last sample needs an explicit end time for a reliable MP4 duration. */
     private class TrackEnd {
         private var maximum = Long.MIN_VALUE
-        private var step = 0L
+        private val interval = SampleInterval()
         fun observe(pts: Long) {
-            if (maximum != Long.MIN_VALUE && pts > maximum) {
-                val delta = pts - maximum
-                if (step == 0L || delta < step) step = delta
-            }
+            interval.observe(pts)
             maximum = maxOf(maximum, pts)
         }
         fun finish(muxer: MediaMuxer, track: Int) {
             check(maximum != Long.MIN_VALUE) { "Cannot finalize an empty media track" }
             val end = MediaCodec.BufferInfo()
-            end.set(0, 0, maximum + step.coerceAtLeast(1L), MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            end.set(0, 0, maximum + interval.stepUs.coerceAtLeast(1L), MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             muxer.writeSampleData(track, ByteBuffer.allocate(0), end)
         }
+    }
+
+    private fun discontinuities(segmentDir: String, prefix: String): Set<Int> {
+        val file = File(segmentDir, "$prefix.discontinuities")
+        return if (file.exists()) file.useLines { lines ->
+            lines.filter(String::isNotBlank).map(String::toInt).toSet()
+        } else emptySet()
     }
 
     private fun writeSegmentTrack(
@@ -674,8 +680,7 @@ object MediaTranscoder {
         val info = MediaCodec.BufferInfo()
         var samples = 0
         var lastOutPts = Long.MIN_VALUE
-        val discontinuityFile = File(segmentDir, "$prefix.discontinuities")
-        val discontinuities = if (discontinuityFile.exists()) discontinuityFile.readLines().filter(String::isNotBlank).map(String::toInt).toSet() else emptySet()
+        val discontinuities = if (measure) discontinuities(segmentDir, prefix) else emptySet()
         val trackEnd = TrackEnd()
         val swinging = video && preserveBframes
         for (i in 0 until total) {
@@ -992,7 +997,8 @@ object MediaTranscoder {
             var frames = 0
             var lastProgressMs = SystemClock.elapsedRealtime()
             var segmentIndex = 0
-            val ptsTimeline = DecoderPtsTimeline()
+            var segmentLiftUs = 0L
+            val discontinuities = discontinuities(segmentDir, prefix)
             val timeline =
                     SharedTimeline(
                             sharedOriginUs(
@@ -1038,6 +1044,12 @@ object MediaTranscoder {
                                         throw IOException("HLS segment $segmentIndex has no video track")
                                     }
                                     next.selectTrack(vIdx)
+                                    val headUs = next.sampleTime
+                                    if (headUs < 0) throw IOException("Empty video segment $segmentIndex")
+                                    segmentLiftUs = timeline.beginSegment(
+                                            segmentIndex - 1, headUs, measure = true,
+                                            discontinuity = segmentIndex - 1 in discontinuities
+                                    )
                                     currentExtractor = next
                                 } catch (e: Exception) {
                                     runCatching { next.release() }
@@ -1055,13 +1067,11 @@ object MediaTranscoder {
                                 currentExtractor = null
                                 continue
                             }
-                            decoder.queueInputBuffer(
-                                    feedIdx,
-                                    0,
-                                    sz,
-                                    ptsTimeline.next(ext.sampleTime),
-                                    0
-                            )
+                            // Rebase each segment as a unit. Keep B-frame ordering within it,
+                            // and reuse this same shift for the matching audio segment.
+                            val ptsUs = ext.sampleTime + segmentLiftUs
+                            timeline.observe(ptsUs - timeline.originUs)
+                            decoder.queueInputBuffer(feedIdx, 0, sz, ptsUs, 0)
                             ext.advance()
                             fed = true
                         }
@@ -1150,13 +1160,12 @@ object MediaTranscoder {
                         false,
                         audioMuxIdx,
                         muxer,
-                        timeline,
-                        measure = true
+                        timeline
                 )
             }
 
             muxer.stop()
-            Log.i(TAG, "Segment hardware transcode done: $frames video frames")
+            Log.i(TAG, "Segment MediaCodec transcode done: $frames video frames")
             return frames > 0
         } catch (e: Exception) {
             Log.e(TAG, "hardwareTranscodeSegments failed: ${e.message}", e)
@@ -1837,7 +1846,7 @@ object MediaTranscoder {
             }
 
             muxer.stop()
-            Log.i(TAG, "Hardware transcode done: $frames video frames")
+            Log.i(TAG, "MediaCodec transcode done: $frames video frames")
             return frames > 0
         } catch (e: Exception) {
             Log.e(TAG, "hardwareTranscode failed: ${e.message}", e)

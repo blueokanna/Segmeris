@@ -218,6 +218,14 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.commit }}
           persist-credentials: false
+      - name: Provide unzip for a cold Flutter SDK cache
+        shell: pwsh
+        run: |
+          if (-not (Get-Command unzip.exe -ErrorAction SilentlyContinue)) {
+            choco install unzip --version=6.0.0.20250209 --yes --no-progress
+            if ($LASTEXITCODE) { throw "Failed to install unzip" }
+          }
+          unzip.exe -v
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}

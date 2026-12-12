@@ -138,7 +138,7 @@ void main() {
 
     controller.updateDownloadTask(
       taskId,
-      'Selected hardware encoder: Android MediaCodec',
+      'Selected transcoder backend: Android MediaCodec',
       0.02,
     );
     expect(controller.value.downloadTasks.single.backend, 'Android MediaCodec');

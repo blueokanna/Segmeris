@@ -2,6 +2,8 @@
 
 2026-12-12 将 Flutter Material 组件库 `material_ui` 升级至 1.13.0。应用更新模块直接引用锁文件中的 `crypto` 3.0.8 和 `web` 1.1.2，分别用于校验安装包和刷新已部署的 Web 应用。
 
+1.1.1 发布前的 Rust 安全审计发现 [RUSTSEC-2026-0592](https://rustsec.org/advisories/RUSTSEC-2026-0592)。`url` 已升级至修复版本 2.5.9。锁文件同时将已撤回的 `pin-project-lite` 更新至 0.2.19，将 `serde`、`serde_core` 和 `serde_derive` 更新至 1.0.230。
+
 应用、Rust 桥接包、核心库和 fuzz 包的项目版本统一为 `1.1.1`。图标使用 Google [Material Symbols Rounded](https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/variablefont) 的 53 个字形，保留填充、字重、级别和光学尺寸四个可变轴。使用 `fonttools==4.69.1` 运行 `python scripts/build_symbols.py` 可根据应用引用重新生成字体子集、许可文件与 Dart 常量。应用构建直接使用仓库内的字体文件。
 
 2026-11-19 的全量核验覆盖三个 Cargo 清单和三个 Pub 清单，按注册表和包名去重后共 50 项第三方直接依赖。下文工具链与安全公告记录对应当日环境。
@@ -58,7 +60,7 @@
 | courierust | 1.1.3 | [crates.io](https://crates.io/crates/courierust) |
 | webpki-root-certs | 1.0.12 | [crates.io](https://crates.io/crates/webpki-root-certs) |
 | rustls | 0.23.46 | [crates.io](https://crates.io/crates/rustls) |
-| url | 2.5.8 | [crates.io](https://crates.io/crates/url) |
+| url | 2.5.9 | [crates.io](https://crates.io/crates/url) |
 | indicatif | 0.18.6 | [crates.io](https://crates.io/crates/indicatif) |
 | uuid | 1.29.3 | [crates.io](https://crates.io/crates/uuid) |
 | android_logger | 0.15.1 | [crates.io](https://crates.io/crates/android_logger) |
