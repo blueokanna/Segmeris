@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:segmeris/src/app/app_symbols.dart';
 import 'package:segmeris/src/app/app_localizations.dart';
 import 'package:segmeris/src/app/app_theme.dart';
 import 'package:segmeris/src/home/home_widgets.dart';
@@ -44,9 +45,8 @@ class AuthorizationSettingsPanel extends StatelessWidget {
     final cs = t.colorScheme;
 
     return AnimatedContainer(
-      duration:
-          SegmerisMotion.duration(context, const Duration(milliseconds: 280)),
-      curve: Curves.easeOutCubic,
+      duration: SegmerisMotion.duration(context, SegmerisMotion.medium),
+      curve: SegmerisMotion.effects,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         borderRadius: SegmerisShapes.of(context).md,
@@ -65,7 +65,7 @@ class AuthorizationSettingsPanel extends StatelessWidget {
                   shape: BoxShape.circle,
                   color: cs.secondaryContainer.withValues(alpha: 0.72),
                 ),
-                child: Icon(Icons.verified_user_outlined, color: cs.secondary),
+                child: Icon(AppSymbols.verifiedUser, color: cs.secondary),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -93,7 +93,7 @@ class AuthorizationSettingsPanel extends StatelessWidget {
           const SizedBox(height: 16),
           AnimatedContainer(
             duration: SegmerisMotion.duration(context, SegmerisMotion.medium),
-            curve: SegmerisMotion.emphasized,
+            curve: SegmerisMotion.effects,
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               borderRadius: SegmerisShapes.of(context).md,
@@ -164,21 +164,21 @@ class AuthorizationSettingsPanel extends StatelessWidget {
                 onPressed: enabled && onQrLogin != null
                     ? () async => onQrLogin!()
                     : null,
-                icon: const Icon(Icons.qr_code_2_rounded),
+                icon: const Icon(AppSymbols.qrCode2),
                 label: Text(l.text('qr_login_title')),
               );
               final browserButton = FilledButton.tonalIcon(
                 onPressed: enabled && onOpenBrowser != null
                     ? () async => onOpenBrowser!()
                     : null,
-                icon: const Icon(Icons.open_in_browser_rounded),
+                icon: const Icon(AppSymbols.openInBrowser),
                 label: Text(l.text('auth_browser_open')),
               );
               final clearButton = OutlinedButton.icon(
                 onPressed: enabled && hasAuthContextOverrides()
                     ? onClearContext
                     : null,
-                icon: const Icon(Icons.restart_alt_rounded),
+                icon: const Icon(AppSymbols.restartAlt),
                 label: Text(l.text('clear_auth_context')),
               );
 
@@ -208,7 +208,7 @@ class AuthorizationSettingsPanel extends StatelessWidget {
           const SizedBox(height: 16),
           AnimatedContainer(
             duration: SegmerisMotion.duration(context, SegmerisMotion.medium),
-            curve: SegmerisMotion.emphasized,
+            curve: SegmerisMotion.effects,
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               borderRadius: SegmerisShapes.of(context).md,
@@ -269,7 +269,7 @@ class AuthContextEditor extends StatelessWidget {
           enabled: enabled,
           decoration: const InputDecoration(
             labelText: 'User-Agent',
-            prefixIcon: Icon(Icons.devices_rounded),
+            prefixIcon: Icon(AppSymbols.devices),
           ),
         ),
         const SizedBox(height: 12),
@@ -284,7 +284,7 @@ class AuthContextEditor extends StatelessWidget {
                     enabled: enabled,
                     decoration: const InputDecoration(
                       labelText: 'Referer',
-                      prefixIcon: Icon(Icons.link_rounded),
+                      prefixIcon: Icon(AppSymbols.link),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -293,7 +293,7 @@ class AuthContextEditor extends StatelessWidget {
                     enabled: enabled,
                     decoration: const InputDecoration(
                       labelText: 'Origin',
-                      prefixIcon: Icon(Icons.public_rounded),
+                      prefixIcon: Icon(AppSymbols.public),
                     ),
                   ),
                 ],
@@ -308,7 +308,7 @@ class AuthContextEditor extends StatelessWidget {
                     enabled: enabled,
                     decoration: const InputDecoration(
                       labelText: 'Referer',
-                      prefixIcon: Icon(Icons.link_rounded),
+                      prefixIcon: Icon(AppSymbols.link),
                     ),
                   ),
                 ),
@@ -319,7 +319,7 @@ class AuthContextEditor extends StatelessWidget {
                     enabled: enabled,
                     decoration: const InputDecoration(
                       labelText: 'Origin',
-                      prefixIcon: Icon(Icons.public_rounded),
+                      prefixIcon: Icon(AppSymbols.public),
                     ),
                   ),
                 ),
@@ -335,7 +335,7 @@ class AuthContextEditor extends StatelessWidget {
           maxLines: 4,
           decoration: const InputDecoration(
             labelText: 'Cookie',
-            prefixIcon: Icon(Icons.cookie_outlined),
+            prefixIcon: Icon(AppSymbols.cookie),
           ).copyWith(hintText: l.text('cookie_hint')),
         ),
         const SizedBox(height: 12),
@@ -347,7 +347,7 @@ class AuthContextEditor extends StatelessWidget {
           decoration: InputDecoration(
             labelText: 'Custom headers',
             hintText: l.text('headers_hint'),
-            prefixIcon: const Icon(Icons.notes_rounded),
+            prefixIcon: const Icon(AppSymbols.notes),
           ),
         ),
       ],

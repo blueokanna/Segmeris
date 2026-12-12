@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:segmeris/src/app/app_symbols.dart';
 import 'package:segmeris/src/app/app_localizations.dart';
 import 'package:segmeris/src/app/app_theme.dart';
 import 'package:segmeris/src/home/home_widgets.dart';
@@ -80,7 +81,7 @@ class _HomeDownloadTuningState extends State<HomeDownloadTuning> {
       shape: shape,
       collapsedShape: shape,
       clipBehavior: Clip.antiAlias,
-      leading: const Icon(Icons.tune_rounded),
+      leading: const Icon(AppSymbols.tune),
       title: Text(
         l.text('download_options'),
         style: theme.textTheme.titleSmall,
@@ -89,7 +90,7 @@ class _HomeDownloadTuningState extends State<HomeDownloadTuning> {
       childrenPadding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
       expansionAnimationStyle: AnimationStyle(
         duration: SegmerisMotion.duration(context, SegmerisMotion.medium),
-        curve: SegmerisMotion.emphasized,
+        curve: SegmerisMotion.effects,
       ),
       children: [
         LayoutBuilder(

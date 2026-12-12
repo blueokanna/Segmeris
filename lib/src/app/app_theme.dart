@@ -1,8 +1,7 @@
 import 'package:flutter/foundation.dart';
+import 'package:segmeris/src/app/app_symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-
-import 'app_motion.dart';
 
 /// Google Sans provides Latin glyphs; missing Han glyphs fall back to the
 /// original Huawei HarmonyOS Sans SC fonts bundled with their own license.
@@ -17,6 +16,7 @@ void registerAppFontLicenses() {
     for (final entry in const {
       'HarmonyOS Sans': 'assets/fonts/huawei/LICENSE.txt',
       'Google Sans Flex': 'assets/fonts/google/OFL.txt',
+      'Material Symbols Rounded': 'assets/fonts/symbols/LICENSE.txt',
     }.entries) {
       final license = await rootBundle.loadString(entry.value);
       yield LicenseEntryWithLineBreaks([
@@ -191,7 +191,8 @@ ThemeData buildAppTheme(
     surfaceContainerHighest: surfaceHighest,
   );
   final fontFamily = font == AppFont.harmonyGoogle ? 'Google Sans Flex' : null;
-  final fontFamilyFallback = font == AppFont.harmonyGoogle
+  // CanvasKit cannot rely on the host's system CJK fonts while offline.
+  final fontFamilyFallback = kIsWeb || font == AppFont.harmonyGoogle
       ? const ['HarmonyOS Sans SC']
       : null;
   final textTheme = ThemeData(
@@ -211,6 +212,13 @@ ThemeData buildAppTheme(
     textTheme: textTheme,
     scaffoldBackgroundColor: canvas,
     canvasColor: canvas,
+    iconTheme: IconThemeData(
+      color: scheme.onSurface,
+      weight: 500,
+      grade: isDark ? -25 : 0,
+      opticalSize: 24,
+      fill: 0,
+    ),
     appBarTheme: AppBarTheme(
       backgroundColor: canvas,
       foregroundColor: scheme.onSurface,
@@ -258,24 +266,36 @@ ThemeData buildAppTheme(
       shape: RoundedRectangleBorder(borderRadius: SegmerisShapes.standard.card),
     ),
     filledButtonTheme: FilledButtonThemeData(
+      variant: StyleVariant.material3Expressive,
       style: FilledButton.styleFrom(
-        minimumSize: const Size.fromHeight(54),
-        animationDuration: SegmerisMotion.fast,
-        shape: const StadiumBorder(),
         textStyle: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
       ),
     ),
-    outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size.fromHeight(52),
-        animationDuration: SegmerisMotion.fast,
-        shape: const StadiumBorder(),
+    outlinedButtonTheme: const OutlinedButtonThemeData(
+      variant: StyleVariant.material3Expressive,
+    ),
+    elevatedButtonTheme: const ElevatedButtonThemeData(
+      variant: StyleVariant.material3Expressive,
+    ),
+    iconButtonTheme: const IconButtonThemeData(
+      variant: StyleVariant.material3Expressive,
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: ButtonStyle(
+        animationDuration: Durations.short3,
+        shape: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.pressed)
+              ? RoundedRectangleBorder(borderRadius: SegmerisShapes.standard.md)
+              : const StadiumBorder(),
+        ),
       ),
     ),
-    iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(
-        foregroundColor: scheme.onSurface,
-        shape: const CircleBorder(),
+    menuTheme: MenuThemeData(
+      style: MenuStyle(
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: SegmerisShapes.standard.lg),
+        ),
+        backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerHigh),
       ),
     ),
     segmentedButtonTheme: SegmentedButtonThemeData(
@@ -289,9 +309,9 @@ ThemeData buildAppTheme(
       trackOutlineColor: WidgetStatePropertyAll(scheme.outlineVariant),
       thumbIcon: WidgetStateProperty.resolveWith((states) {
         if (states.contains(WidgetState.selected)) {
-          return const Icon(Icons.check_rounded, size: 14);
+          return const Icon(AppSymbols.check, size: 14);
         }
-        return const Icon(Icons.circle, size: 12);
+        return const Icon(AppSymbols.circle, size: 12);
       }),
     ),
     snackBarTheme: SnackBarThemeData(
@@ -305,8 +325,11 @@ ThemeData buildAppTheme(
       backgroundColor: scheme.surface,
       modalBackgroundColor: scheme.surface,
       surfaceTintColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      shape: RoundedRectangleBorder(
+        borderRadius: SegmerisShapes.standard.xl.copyWith(
+          bottomLeft: Radius.zero,
+          bottomRight: Radius.zero,
+        ),
       ),
     ),
     dialogTheme: DialogThemeData(
@@ -369,11 +392,7 @@ ThemeData buildAppTheme(
   );
 }
 
-/// Material 3 shape tokens for this app, exposed as a `ThemeExtension` so
-/// every widget reads radii from the theme instead of hard-coding them.
-///
-/// Follows the Material 3 reference shape scale:
-///   xs=4, sm=8, md=12, lg=16, xl=28.
+/// Material corner sizes used by the app's surfaces and controls.
 @immutable
 class SegmerisShapes extends ThemeExtension<SegmerisShapes> {
   const SegmerisShapes({
@@ -382,8 +401,6 @@ class SegmerisShapes extends ThemeExtension<SegmerisShapes> {
     required this.md,
     required this.lg,
     required this.xl,
-    required this.card,
-    required this.input,
     required this.pill,
   });
 
@@ -402,11 +419,9 @@ class SegmerisShapes extends ThemeExtension<SegmerisShapes> {
   /// 28dp — large containers, dialogs, sheets.
   final BorderRadius xl;
 
-  /// Standard surface radius for app cards (16dp).
-  final BorderRadius card;
+  BorderRadius get card => xl;
 
-  /// Radius for input fields / search surfaces (12dp).
-  final BorderRadius input;
+  BorderRadius get input => md;
 
   /// Fully rounded (pill / stadium) shape.
   final BorderRadius pill;
@@ -417,8 +432,6 @@ class SegmerisShapes extends ThemeExtension<SegmerisShapes> {
     md: BorderRadius.all(Radius.circular(12)),
     lg: BorderRadius.all(Radius.circular(16)),
     xl: BorderRadius.all(Radius.circular(28)),
-    card: BorderRadius.all(Radius.circular(24)),
-    input: BorderRadius.all(Radius.circular(12)),
     pill: BorderRadius.all(Radius.circular(999)),
   );
 
@@ -432,8 +445,6 @@ class SegmerisShapes extends ThemeExtension<SegmerisShapes> {
     BorderRadius? md,
     BorderRadius? lg,
     BorderRadius? xl,
-    BorderRadius? card,
-    BorderRadius? input,
     BorderRadius? pill,
   }) {
     return SegmerisShapes(
@@ -442,8 +453,6 @@ class SegmerisShapes extends ThemeExtension<SegmerisShapes> {
       md: md ?? this.md,
       lg: lg ?? this.lg,
       xl: xl ?? this.xl,
-      card: card ?? this.card,
-      input: input ?? this.input,
       pill: pill ?? this.pill,
     );
   }
@@ -459,8 +468,6 @@ class SegmerisShapes extends ThemeExtension<SegmerisShapes> {
       md: BorderRadius.lerp(md, other.md, t)!,
       lg: BorderRadius.lerp(lg, other.lg, t)!,
       xl: BorderRadius.lerp(xl, other.xl, t)!,
-      card: BorderRadius.lerp(card, other.card, t)!,
-      input: BorderRadius.lerp(input, other.input, t)!,
       pill: BorderRadius.lerp(pill, other.pill, t)!,
     );
   }

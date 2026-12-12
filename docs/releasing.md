@@ -15,7 +15,7 @@
 
 `prepare` 记录实际提交 SHA，其余任务都 checkout 同一个 SHA。发布前还会重新核对远端标签，避免构建期间标签被移动。`pubspec.yaml`、Rust、本地桥接包及平台版本必须一致，标签必须等于 `v<应用版本>`；校验由 `scripts/check_versions.py` 和 `scripts/release.py` 执行。
 
-每次版本发布应更新 `pubspec.yaml` 的版本与正整数构建号，并同步第一方包、平台版本及 lockfile。提交推送后，可在 **Actions → Validate, build and release → Run workflow** 选择分支并填写 `tag_name`，例如 `v1.1.0`。工作流使用仓库的 `GITHUB_TOKEN` 创建缺失标签，避免再次触发标签推送工作流。不要为同一版本覆盖既有公开 Release 或移动标签。
+每次发布应更新 `pubspec.yaml` 的版本与正整数构建号，同步第一方包、平台版本及 lockfile。可在 `docs/releases/` 中提供与标签同名的 Markdown 文件，如 [v1.1.1.md](releases/v1.1.1.md)。工作流将其内容写入发布说明。推送后在 **Actions → Validate, build and release → Run workflow** 选择分支并填写 `tag_name`，例如 `v1.1.1`。工作流使用仓库的 `GITHUB_TOKEN` 创建缺失标签，避免再次触发标签推送工作流。不要覆盖既有公开 Release 或移动标签。
 
 ## Android 签名
 
@@ -50,6 +50,8 @@
 
 Windows 安装器与主程序当前未使用 Authenticode 分发证书。WebView2 引导程序需要联网，离线部署应另行取得 Microsoft 官方离线运行时。Linux 包不是 `.deb`，仍需要 GTK3、glibc、系统图形驱动和 Secret Service；详细依赖记录在包内 `SYSTEM-DEPENDENCIES.txt`。Windows 和 Linux 发布任务从锁定的 FFmpeg 与 x264 源码构建 FFmpeg/ffprobe，随包附上源码、许可证和构建参数。macOS 用户另行安装媒体工具。需要 yt-dlp 的站点依赖外部安装。
 
+`scripts/media-tools.lock.json` 固定 FFmpeg、x264 和 NVIDIA 编码接口头文件的来源与摘要。Windows 的 MSYS2 UCRT64 环境还需要 `amf-headers` 和 `libvpl`，Linux 需要 `libva-dev`、`libdrm-dev` 和 `libmfx-dev`。构建与打包阶段均核对 H.264 编码器清单，执行 CPU 编码、HLS 合并和完整解码验证。无 GPU 的构建机不能验证驱动，客户端会在实际转码前试编码。
+
 macOS 和 iOS 构建会验证包 ID、版本、Flutter framework、Rust FFI 符号及 Mach-O 架构。上述检查不等于 Apple 分发签名、公证或设备实测；Release 说明会明确保留这些安装边界。
 
 Android CI 使用签名后的 x86_64 APK，在一次性 Android 35 模拟器中分别以亮色和暗色冷启动，并等待首页设置按钮出现在无障碍树中。
@@ -70,7 +72,7 @@ Windows 和 Linux CI 还会通过真实打包后的 Rust 动态库运行 `test/n
 
 上传使用文件流，避免把整个安装包读入内存。上传后核对 GitHub 返回的文件大小；GitHub 返回 digest 时还核对 SHA-256。所有文件确认成功后，才把草稿改为公开。上传中途失败会留下未公开草稿供维护者检查；脚本拒绝覆盖任何已有同标签 Release，重试前应核对并移除失败草稿，或发布一个新的版本。不要删除已经被用户下载的正式版本来覆盖内容。
 
-自动更新读取 Release body 中机器可读的 `segmeris-release` 版本/构建号标记。标记由实际 `pubspec.yaml` 生成；完整协议和更新检查边界见 [app-updates.md](app-updates.md)。
+在线更新读取 Release 正文中的 `segmeris-release` 标记。发布脚本根据 `pubspec.yaml` 生成版本和构建号。默认构建在前台每两分钟检查一次稳定版。启用[发布通知](app-updates.md#启用发布通知)时，请在构建前配置仓库变量 `SEGMERIS_RELEASE_EVENTS`。只有包含该地址的客户端才能订阅后续发布事件。
 
 ## 工作流验证
 
@@ -81,7 +83,9 @@ python scripts/check_versions.py
 python scripts/check_app_identity.py
 python -m unittest discover -s scripts/tests -p 'test_*.py'
 actionlint .github/workflows/release.yml
-flutter test --no-pub test/app/app_update_test.dart
+node --test scripts/tests/release_events_test.mjs
+flutter test --no-pub test/app/app_update_test.dart test/app/update_download_test.dart
+flutter test --no-pub --platform chrome test/app/download_state_store_web_test.dart test/app/api_download_engine_test.dart test/home/home_download_restore_test.dart
 ```
 
 发布测试覆盖版本/标签约束、任务状态 gate、产物缺失与重复、文件篡改、正式证书要求、APK metadata、草稿上传失败以及公开发布顺序。它们不代替 GitHub 的实际跨平台编译、证书配置、商店审核或真机安装测试。

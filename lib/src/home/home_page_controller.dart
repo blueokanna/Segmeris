@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart';
-import 'package:segmeris/src/home/home_widgets.dart';
 import 'package:segmeris/src/rust/api/downloader.dart';
 
 enum HomeWorkflowStage {
@@ -20,6 +19,24 @@ enum HomeWorkflowStage {
 }
 
 enum HomeRetryAction { none, analyze, download }
+
+class DownloadRecord {
+  const DownloadRecord({
+    required this.name,
+    required this.source,
+    required this.path,
+    required this.time,
+    this.taskId,
+  });
+
+  final String name;
+  final String source;
+  final String path;
+  final DateTime time;
+  final String? taskId;
+
+  String get id => taskId ?? '${time.microsecondsSinceEpoch}:$path';
+}
 
 class HomePageViewModel {
   const HomePageViewModel({
@@ -187,6 +204,14 @@ class HomeDownloadTask {
   final bool interrupted;
   final DateTime? completedAt;
 
+  // A backend can report "Completed" before export and the journal commit.
+  bool get isCompleted =>
+      stage == HomeWorkflowStage.completed &&
+      !running &&
+      !interrupted &&
+      !paused &&
+      error == null;
+
   bool get canPause =>
       running &&
       backend != 'yt-dlp' &&
@@ -241,6 +266,22 @@ class HomePageController extends ChangeNotifier {
 
   HomePageViewModel get value => _value;
 
+  // A progress tick must not invalidate the form, inspection or history.
+  final _primary = ValueNotifier(0);
+  final _tasks = ValueNotifier<List<HomeDownloadTask>>(const []);
+  final _history = ValueNotifier<List<DownloadRecord>>(const []);
+  Listenable get primary => _primary;
+  ValueListenable<List<HomeDownloadTask>> get tasks => _tasks;
+  ValueListenable<List<DownloadRecord>> get history => _history;
+
+  @override
+  void dispose() {
+    _primary.dispose();
+    _tasks.dispose();
+    _history.dispose();
+    super.dispose();
+  }
+
   void _apply(HomePageViewModel next, {HomeWorkflowStage? stage}) {
     final resolvedStage = stage ?? next.stage;
     final nextValue = next.copyWith(
@@ -249,7 +290,20 @@ class HomePageController extends ChangeNotifier {
           ? _value.stageRevision
           : _value.stageRevision + 1,
     );
+    final previous = _value;
     _value = nextValue;
+    if (previous.running != next.running ||
+        previous.analyzing != next.analyzing ||
+        previous.ignoringBattery != next.ignoringBattery ||
+        previous.keepTemp != next.keepTemp ||
+        previous.chosenDir != next.chosenDir ||
+        !identical(previous.inspection, next.inspection) ||
+        !identical(previous.selectedCandidate, next.selectedCandidate) ||
+        previous.selectionRevision != next.selectionRevision) {
+      _primary.value++;
+    }
+    _tasks.value = next.downloadTasks;
+    _history.value = next.history;
     notifyListeners();
   }
 
@@ -361,10 +415,11 @@ class HomePageController extends ChangeNotifier {
     String id,
     HomeDownloadTask Function(HomeDownloadTask task) update,
   ) {
-    return [
-      for (final task in _value.downloadTasks)
-        if (task.id == id) update(task) else task,
-    ];
+    final tasks = _value.downloadTasks;
+    final index = tasks.indexWhere((task) => task.id == id);
+    if (index == -1) return tasks;
+    return List<HomeDownloadTask>.of(tasks, growable: false)
+      ..[index] = update(tasks[index]);
   }
 
   bool _hasRunningTasks(List<HomeDownloadTask> tasks) {
@@ -633,6 +688,7 @@ class HomePageController extends ChangeNotifier {
     if (_runningTask(id) == null) {
       return;
     }
+    final completedAt = DateTime.now();
     final tasks = _replaceTask(
       id,
       (task) => task.copyWith(
@@ -644,7 +700,7 @@ class HomePageController extends ChangeNotifier {
         controlBusy: false,
         error: null,
         interrupted: false,
-        completedAt: DateTime.now(),
+        completedAt: completedAt,
         resultPath: finalPath,
       ),
     );
@@ -662,7 +718,7 @@ class HomePageController extends ChangeNotifier {
             name: fileName,
             source: sourcePage,
             path: finalPath,
-            time: DateTime.now(),
+            time: completedAt,
           ),
           ..._value.history.where((record) => record.taskId != id),
         ],
@@ -762,26 +818,38 @@ class HomePageController extends ChangeNotifier {
   }
 
   /// Retention applies to completed records only; unfinished work never expires.
-  bool pruneHistory(int days, {DateTime? now}) {
-    if (days <= 0) return false;
-    final cutoff = (now ?? DateTime.now()).subtract(Duration(days: days));
-    final history = _value.history
-        .where((item) => !item.time.isBefore(cutoff))
-        .toList();
+  ({bool pruned, DateTime? nextExpiry}) pruneHistory(
+    Duration maxAge, {
+    DateTime? now,
+  }) {
+    final cutoff = (now ?? DateTime.now()).subtract(maxAge);
+    DateTime? oldest;
+    bool retain(DateTime time) {
+      if (time.isBefore(cutoff)) return false;
+      if (oldest == null || time.isBefore(oldest!)) oldest = time;
+      return true;
+    }
+
+    final completionTimes = {
+      for (final record in _value.history) ?record.taskId: record.time,
+    };
+    final history = _value.history.where((item) => retain(item.time)).toList();
     final tasks = _value.downloadTasks
         .where(
           (task) =>
-              task.running ||
-              task.stage != HomeWorkflowStage.completed ||
-              !(task.completedAt ?? task.startedAt).isBefore(cutoff),
+              !task.isCompleted ||
+              retain(
+                completionTimes[task.id] ?? task.completedAt ?? task.startedAt,
+              ),
         )
         .toList();
-    if (history.length == _value.history.length &&
-        tasks.length == _value.downloadTasks.length) {
-      return false;
+    final pruned =
+        history.length != _value.history.length ||
+        tasks.length != _value.downloadTasks.length;
+    if (pruned) {
+      _apply(_value.copyWith(history: history, downloadTasks: tasks));
     }
-    _apply(_value.copyWith(history: history, downloadTasks: tasks));
-    return true;
+    return (pruned: pruned, nextExpiry: oldest?.add(maxAge));
   }
 
   void removeHistory(String id) {
@@ -792,7 +860,7 @@ class HomePageController extends ChangeNotifier {
       _value.copyWith(
         history: _value.history.where((record) => record.id != id).toList(),
         downloadTasks: _value.downloadTasks
-            .where((task) => task.id != taskId || task.running)
+            .where((task) => task.id != taskId || !task.isCompleted)
             .toList(),
       ),
     );

@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:segmeris/src/app/app_update.dart';
 import 'package:segmeris/src/app/app_update_widgets.dart';
+import 'package:segmeris/src/app/update_events.dart';
 
 class RequestProbeClient extends http.BaseClient {
   RequestProbeClient(this.handler);
@@ -594,7 +595,7 @@ void main() {
     );
   });
 
-  group('error handling and 24 hour cache', () {
+  group('error handling and release cache', () {
     test('successful checks persist, survive restart, expire and manual checks bypass', () async {
       var calls = 0;
       var now = DateTime.utc(2026, 1, 1);
@@ -618,7 +619,7 @@ void main() {
       expect(calls, 1);
       await restarted.check(manual: true);
       expect(calls, 2);
-      now = now.add(const Duration(hours: 24));
+      now = now.add(appUpdateInterval);
       expect((await restarted.check()).cached, isFalse);
       expect(calls, 3);
     });
@@ -754,10 +755,234 @@ void main() {
     });
   });
 
+  testWidgets(
+    'new releases appear in the foreground and background checks pause',
+    (tester) async {
+      var calls = 0;
+      final controller = AppUpdateController(
+        service(
+          clock: tester.binding.clock.now,
+          client: MockClient((_) async {
+            calls++;
+            return http.Response(
+              jsonEncode(calls == 1 ? [] : [release(tag: 'v1.$calls.0')]),
+              200,
+            );
+          }),
+        ),
+      );
+      addTearDown(controller.dispose);
+      controller.watch(true);
+      await tester.pump();
+      expect(controller.hasUpdate, isFalse);
+      await tester.pump(appUpdateInterval);
+      expect(controller.release?.tag, 'v1.2.0');
+      controller.watch(false);
+      await tester.pump(const Duration(hours: 1));
+      expect(calls, 2);
+      controller.watch(true);
+      await tester.pump();
+      expect(controller.release?.tag, 'v1.3.0');
+      controller.watch(false);
+    },
+  );
+
+  testWidgets(
+    'a rate limit outlives the cache and is honored by the foreground timer',
+    (tester) async {
+      var calls = 0;
+      final controller = AppUpdateController(
+        service(
+          clock: tester.binding.clock.now,
+          client: MockClient(
+            (_) async => ++calls == 1
+                ? http.Response('', 429, headers: {'retry-after': '600'})
+                : http.Response('[]', 200),
+          ),
+        ),
+      );
+      addTearDown(controller.dispose);
+      controller.watch(true);
+      await tester.pump();
+      await tester.pump(const Duration(minutes: 9));
+      expect(calls, 1);
+      await tester.pump(const Duration(minutes: 1));
+      expect(calls, 2);
+      expect(controller.error, isNull);
+      controller.watch(false);
+    },
+  );
+
+  testWidgets(
+    'release events invalidate fresh cache and only trust GitHub metadata',
+    (tester) async {
+      var calls = 0;
+      final stream = StreamController<List<int>>();
+      final urls = <Uri>[];
+      final controller = AppUpdateController(
+        service(
+          clock: tester.binding.clock.now,
+          client: MockClient((request) async {
+            urls.add(request.url);
+            return http.Response(
+              jsonEncode(++calls == 1 ? [] : [release()]),
+              200,
+            );
+          }),
+        ),
+        events: UpdateEvents(
+          Uri.https('events.example.org', '/events'),
+          client: () => RequestProbeClient((request) async {
+            expect(request.followRedirects, isFalse);
+            expect(request.headers['authorization'], isNull);
+            unawaited(
+              (request as http.AbortableRequest).abortTrigger!.then(
+                (_) => stream.close(),
+              ),
+            );
+            return http.StreamedResponse(
+              stream.stream,
+              200,
+              headers: {'content-type': 'text/event-stream'},
+            );
+          }),
+        ),
+      );
+      addTearDown(controller.dispose);
+      controller.watch(true);
+      await tester.pump();
+      expect(calls, 1, reason: controller.error);
+      stream.add(
+        utf8.encode(
+          ': heartbeat\n\ndata: https://untrusted.test/download\n\nda',
+        ),
+      );
+      await tester.pump();
+      expect(calls, 1);
+      stream.add(utf8.encode('ta: 42\n\n'));
+      await tester.pump();
+      expect(controller.release?.tag, 'v1.2.0');
+      await tester.pump(const Duration(seconds: 20));
+      stream.add(utf8.encode('data: 42\n\n'));
+      await tester.pump();
+      expect(calls, 2);
+      expect(urls, [appUpdateApi, appUpdateApi]);
+      controller.watch(false);
+      await tester.pump();
+      expect(stream.isClosed, isTrue);
+    },
+  );
+
+  test(
+    'cancel and checksum failure permit a new installation attempt',
+    () async {
+      var attempts = 0;
+      final controller = AppUpdateController(
+        service(
+          client: MockClient(
+            (_) async => http.Response(jsonEncode([release()]), 200),
+          ),
+        ),
+        installer: (package, cancel, progress) async {
+          attempts++;
+          if (attempts == 1) {
+            await cancel.future;
+            throw http.RequestAbortedException();
+          }
+          if (attempts == 2) throw const FormatException('digest mismatch');
+          return UpdateDelivery.installerOpened;
+        },
+      );
+      addTearDown(controller.dispose);
+      await controller.check();
+      final cancelled = controller.install();
+      controller.cancelUpdate();
+      await cancelled;
+      expect(controller.installFailed, isFalse);
+      expect(controller.delivery, isNull);
+      await controller.install();
+      expect(controller.verificationFailed, isTrue);
+      expect(controller.delivery, isNull);
+      await controller.install();
+      expect(controller.installFailed, isFalse);
+      expect(controller.delivery, UpdateDelivery.installerOpened);
+    },
+  );
+
+  test('reconnect ignores a replay and delivers the next release', () async {
+    var connections = 0;
+    var notifications = 0;
+    final reconnected = Completer<void>();
+    final events = UpdateEvents(
+      Uri.https('events.example.org', '/events'),
+      client: () => RequestProbeClient((_) async {
+        final messages = ++connections == 1
+            ? 'data: 10\n\n'
+            : ': connected\n\ndata: 10\n\ndata: 11\n\n';
+        return http.StreamedResponse(
+          Stream.value(utf8.encode(messages)),
+          200,
+          headers: {'content-type': 'text/event-stream; charset=utf-8'},
+        );
+      }),
+    );
+    addTearDown(events.stop);
+    events.start(() {
+      if (++notifications == 2) reconnected.complete();
+    });
+    await reconnected.future.timeout(const Duration(seconds: 12));
+    expect(connections, 2);
+    expect(notifications, 2);
+  });
+
+  testWidgets('a burst of release events gets a final check', (tester) async {
+    var checks = 0;
+    final feed = StreamController<List<int>>();
+    final updates = AppUpdateController(
+      service(
+        clock: tester.binding.clock.now,
+        client: MockClient(
+          (_) async =>
+              http.Response(jsonEncode(++checks == 3 ? [release()] : []), 200),
+        ),
+      ),
+      events: UpdateEvents(
+        Uri.https('events.example.org', '/events'),
+        client: () => RequestProbeClient(
+          (_) async => http.StreamedResponse(
+            feed.stream,
+            200,
+            headers: {'content-type': 'text/event-stream'},
+          ),
+        ),
+      ),
+    );
+    addTearDown(updates.dispose);
+    updates.watch(true);
+    await tester.pump();
+    feed.add(utf8.encode('data: 10\n\n'));
+    await tester.pump();
+    expect(checks, 2);
+    await tester.pump(const Duration(seconds: 5));
+    feed.add(utf8.encode('data: 11\n\ndata: 12\n\n'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 9));
+    expect(checks, 2);
+    await tester.pump(const Duration(seconds: 1));
+    expect(checks, 3);
+    expect(updates.release?.tag, 'v1.2.0');
+    updates.watch(false);
+    await feed.close();
+    await tester.pump(const Duration(minutes: 3));
+    expect(checks, 3);
+  });
+
   testWidgets('update UI opens nothing until a click, can dismiss and retry', (
     tester,
   ) async {
     final opened = <Uri>[];
+    final packages = <UpdatePackage>[];
+    final finish = Completer<UpdateDelivery>();
     final controller = AppUpdateController(
       service(
         client: MockClient(
@@ -768,6 +993,11 @@ void main() {
         opened.add(uri);
         return true;
       },
+      installer: (package, cancel, onProgress) {
+        packages.add(package);
+        onProgress(.5);
+        return finish.future;
+      },
     );
     addTearDown(controller.dispose);
     await controller.check();
@@ -777,23 +1007,26 @@ void main() {
         home: Scaffold(body: AppUpdateCard(controller: controller)),
       ),
     );
-    expect(find.textContaining('v1.2.0'), findsOneWidget);
+    expect(find.text('Update available v1.2.0'), findsOneWidget);
     await tester.tap(find.text('View update'));
     await tester.pumpAndSettle();
     expect(opened.single.path, '/blueokanna/Segmeris/releases/tag/v1.2.0');
-    await tester.tap(find.text('Download update'));
+    expect(packages, isEmpty);
+    await tester.tap(find.text('Update now'));
     await tester.pumpAndSettle();
-    expect(opened, hasLength(2));
-    expect(
-      opened.last.path,
-      '/blueokanna/Segmeris/releases/download/v1.2.0/Segmeris-v1.2.0-windows-x64-setup.exe',
-    );
+    await controller.install();
+    expect(packages.single.name, 'Segmeris-v1.2.0-windows-x64-setup.exe');
+    expect(opened, hasLength(1));
+    expect(find.text('Downloading 50%'), findsOneWidget);
+    finish.complete(UpdateDelivery.installerOpened);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('system installer'), findsOneWidget);
     await tester.tap(find.text('Later'));
     await tester.pumpAndSettle();
     expect(find.textContaining('v1.2.0'), findsNothing);
     await controller.check(manual: true);
     await tester.pumpAndSettle();
-    expect(find.textContaining('v1.2.0'), findsOneWidget);
+    expect(find.text('Update available v1.2.0'), findsOneWidget);
   });
 
   testWidgets('unknown ABI offers release notes without a download button', (
@@ -816,6 +1049,7 @@ void main() {
     );
     expect(find.text('View update'), findsOneWidget);
     expect(find.text('Download update'), findsNothing);
+    expect(find.text('Update now'), findsNothing);
   });
 
   testWidgets('offline stays quiet at home and settings exposes retry', (
@@ -854,6 +1088,6 @@ void main() {
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
     expect(calls, 2);
-    expect(find.text('You have the latest stable version.'), findsOneWidget);
+    expect(find.text('No newer stable release found.'), findsOneWidget);
   });
 }

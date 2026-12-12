@@ -114,6 +114,18 @@ void main() {
   );
 
   test(
+    'retention drops only obsolete local handles without contacting the server',
+    () async {
+      final api = engine((_) async => fail('Retention must be local'));
+      await seed(api, {'paused.mp4': 'pending', 'done.mp4': 'finished'});
+      await api.retainRecoveryOutputs({'paused.mp4'});
+      expect(mapping(api), {'paused.mp4': 'pending'});
+      await api.retainRecoveryOutputs({});
+      expect(preferences.containsKey(api.taskMappingKey), isFalse);
+    },
+  );
+
+  test(
     'reattachment and completion never re-inspect expired media authentication',
     () async {
       final calls = <String>[];
@@ -134,6 +146,60 @@ void main() {
       expect(calls, ['GET /status/existing', 'GET /status/existing']);
     },
   );
+
+  test(
+    'a paused server job receives Resume before polling continues',
+    () async {
+      final calls = <String>[];
+      final api = engine((request) async {
+        calls.add('${request.method} ${request.url.path}');
+        return switch (calls.length) {
+          1 => _json({'status': 'paused'}),
+          2 => _json({'ok': true}),
+          _ => _json(_completed()),
+        };
+      });
+      await seed(api, {_output: 'existing'});
+      expect((await _download(api).toList()).last.progress, 1);
+      expect(calls, [
+        'GET /status/existing',
+        'POST /tasks/existing/resume',
+        'GET /status/existing',
+      ]);
+    },
+  );
+
+  test('missing resume endpoint cannot cause a duplicate task', () async {
+    final api = engine((request) async {
+      if (request.method == 'GET') return _json({'status': 'paused'});
+      expect(request.url.path, '/tasks/existing/resume');
+      return _json({'error': 'Unsupported action'}, 404);
+    });
+    await seed(api, {_output: 'existing'});
+    await expectLater(
+      _download(api).toList(),
+      throwsA(isA<ApiEngineException>()),
+    );
+    expect(mapping(api), {_output: 'existing'});
+  });
+
+  test('concurrent completions keep separate export paths', () async {
+    final api = engine((request) async {
+      final id = request.url.pathSegments.last;
+      return _json({
+        ..._completed(id),
+        'output_path': '/app/downloads/$id.mp4',
+      });
+    });
+    await seed(api, {'A.mp4': 'first', 'B.mp4': 'second'});
+    await Future.wait([
+      _download(api, 'A.mp4').toList(),
+      _download(api, 'B.mp4').toList(),
+    ]);
+    expect(api.takeResultPath('A.mp4'), '/app/downloads/first.mp4');
+    expect(api.takeResultPath('B.mp4'), '/app/downloads/second.mp4');
+    expect(api.takeResultPath('A.mp4'), isNull);
+  });
 
   test(
     'reattachment 404 allows source refresh before replacing the task',

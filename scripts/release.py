@@ -147,6 +147,8 @@ def stage_assets(source, destination, ios_enabled, tag, docker_enabled, reposito
     image = f"ghcr.io/{repository.split('/')[0].lower()}/segmeris-api:{tag}"
     notes = [
         '<!-- segmeris-release ' + json.dumps({"version": version, "build_number": int(build_number)}, separators=(",", ":")) + ' -->',
+        *release_highlights(tag),
+        "## Installation",
         "Windows x64 includes the Flutter/Rust libraries and app-local Visual C++ runtime.",
         "The Windows runtime/ folder includes Microsoft's signed WebView2 Evergreen bootstrapper; "
         "run it if WebView2 is absent (internet access required). See README-runtime.txt in the zip.",
@@ -168,6 +170,13 @@ def stage_assets(source, destination, ios_enabled, tag, docker_enabled, reposito
     ]
     (destination / "RELEASE_NOTES.md").write_text("\n\n".join(notes) + "\n", encoding="utf-8")
     return expected
+
+
+def release_highlights(tag):
+    if not TAG_RE.fullmatch(tag):
+        raise ValueError("Invalid release tag")
+    path = ROOT / "docs/releases" / f"{tag}.md"
+    return [path.read_text(encoding="utf-8").strip()] if path.is_file() else []
 
 
 def validate_staged(directory, ios_enabled):

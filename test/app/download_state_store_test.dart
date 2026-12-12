@@ -88,6 +88,27 @@ void main() {
     });
 
     test(
+      'replacing the backup also purges staging files before recovery',
+      () async {
+        await store.save({'completed': 'old movie'});
+        await store.save({'completed': 'new movie'});
+        await slot(0).copy('${slot(0).path}.tmp');
+        await slot(1).copy('${slot(1).path}.tmp');
+        final pending = {'paused': 'unfinished'};
+        await store.save(pending, replaceBackup: true);
+        expect(await directory.list().length, 2);
+        for (final index in [0, 1]) {
+          expect(await slot(index).readAsString(), isNot(contains('movie')));
+        }
+        await slot(0).writeAsString('truncated');
+        expect(
+          await FileDownloadStateStore(directory: directory).load(),
+          pending,
+        );
+      },
+    );
+
+    test(
       'corrupt current generation falls back without modifying files',
       () async {
         await store.save({'generation': 'old'});

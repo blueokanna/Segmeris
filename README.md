@@ -1,182 +1,116 @@
-# Segmeris 1.1.0 - [English](README.en.md)
+# Segmeris
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/SegmerisDark.jpg" />
-    <img src="assets/SegmerisLight.jpg" alt="Segmeris" width="20%" />
-  </picture>
-</p>
+[English](README.en.md) · [下载稳定版](https://github.com/blueokanna/Segmeris/releases/latest) · [部署 API](DOCKER_README.md) · [在线更新](docs/app-updates.md) · [构建与发布](docs/releasing.md)
 
-Segmeris 是一个 Flutter 视频下载器，使用 Rust 处理媒体解析、网络传输和下载任务。支持 HLS、媒体直链与 Bilibili 页面，输出 MP4；Android 通过系统 MediaCodec / MediaMuxer 处理媒体并导出到公共存储。
+Segmeris 是一款跨平台媒体下载器，支持 HLS 点播、媒体直链和 Bilibili 页面。Flutter 客户端负责选择音视频流、管理队列和恢复任务，Rust 引擎负责解析、传输和媒体处理。视频导出为 MP4，选中的字幕另存为同名 SRT。
 
-## 功能
+![Segmeris 中文 Web 界面，显示已识别的 HLS 媒体、完成的下载任务及历史记录](docs/screenshots/home-zh.png)
 
-- **HLS / M3U8**：主播放列表、独立音轨、AES-128、字节范围与 fMP4 初始化段；并发下载、失败重试、校验后的分片缓存。
-- **Bilibili**：BV / av、b23.tv、多 P、合集、系列与番剧。清晰度、试看片段、字幕和可用 CDN 均来自接口实际响应。分离音视频同时下载，失败时尝试接口提供的备用地址。
-- **任务控制**：传输阶段可以暂停、继续并复制下载链接。分离音视频会复制两条链接；已完成分片和可安全续传的文件数据可复用。
-- **媒体处理**：优先转封装，按需转码。桌面端使用 FFmpeg；Android 使用 MediaMuxer / MediaCodec；iOS 使用 AVFoundation / VideoToolbox。
-- **登录**：支持 Bilibili 扫码、内置授权浏览器和手动请求头。原生客户端通过系统安全存储保存会话，旧版明文凭据在成功迁移后删除。
-- **界面**：Material 3 组件、2021 字体排版规范、动态配色与 AMOLED 主题。下载参数按需展开，窄屏与大字体采用单列布局，宽屏限制内容宽度；动画适配系统“减少动画”设置。
+*Segmeris 1.1.1（构建号 5002），Web JavaScript 发布构建。本地 API 服务下载仓库中的 [HLS 点播样本](android/app/src/androidTest/assets/hls-duration/index.m3u8)，由 FFmpeg 转封装为 MP4。*
 
-应用标识统一为 `com.blue.segmeris`；Android 的安装包 ID、Kotlin 命名空间、Manifest 组件和 Rust JNI 类名保持一致。CI 同时检查源码标识和最终 APK 的包名、版本。Android 是重点验证平台，采用系统编解码器能力选择硬件路径；模拟器测试不能代替各厂商真机验证。
+## 安装
 
-## 安装与构建
+从 [GitHub Releases](https://github.com/blueokanna/Segmeris/releases) 选择与设备架构匹配的文件。每个正式版本均提供 `SHA256SUMS` 和 `release-manifest.json`，可用于核对文件大小和 SHA-256。
 
-从 [Releases](https://github.com/blueokanna/Segmeris/releases) 获取已发布版本。
+| 平台 | 发布文件 | 安装与运行条件 |
+| --- | --- | --- |
+| Android | `Segmeris-android-*.apk` | 按架构选择 `arm64-v8a`、`armeabi-v7a` 或 `x86_64`。使用系统媒体组件，默认导出至公共 Downloads 目录 |
+| Windows x64 | `Segmeris-windows-x64-setup.exe` 或 `Segmeris-windows-x64.zip` | 安装器按当前用户安装。便携版需完整解压。内置浏览器依赖 WebView2 |
+| Linux x64 | `Segmeris-linux-x64.tar.gz` | 完整解压，按包内 `SYSTEM-DEPENDENCIES.txt` 安装 GTK、Secret Service 等依赖 |
+| macOS | `Segmeris-macos-arm64.zip` 或 `Segmeris-macos-x64.zip` | 分别适用于 Apple 芯片与 Intel。需另行安装 FFmpeg 和 ffprobe |
+| Web | `Segmeris-web-js.zip` 或 `Segmeris-web-wasm.zip` | 将解压后的内容部署到静态服务器，并连接 [Segmeris API](#web-与-api-部署) |
+| iOS | `Segmeris-ios-arm64-unsigned.ipa` | 可选的未签名归档，需 Apple 签名身份与描述文件 |
 
-发布签名、标签与产物清单见 [发布说明](docs/releasing.md)。应用启动后会自动检查 GitHub 上的稳定版本，也可以在设置中手动检查。
+Windows 和 Linux 正式分发包包含 FFmpeg 和 ffprobe。Windows 安装器与主程序尚无 Authenticode 分发签名，macOS 应用尚无 Developer ID 签名和公证。各平台的[签名与产物说明](docs/releasing.md)列出了完整的分发条件。
 
-源码构建使用 Flutter 3.50.0（Dart 3.14.0）、Rust 1.89 或更新的 stable，以及目标平台的构建工具链。桌面端请将 FFmpeg 和 ffprobe 放入 PATH；Android 不需要 FFmpeg。Linux 的安全存储还需要 Secret Service，编译时安装 libsecret-1-dev。
+## 下载与恢复
 
-内置授权浏览器固定为稳定版 `flutter_inappwebview 6.1.5`。其 Android 插件仍引用 AGP 9 已移除的 ProGuard 默认文件；构建时在项目 `build/plugin-gradle` 中生成兼容脚本，仅替换这两个文件引用，不修改 Pub 缓存。上游脚本变化会触发检查失败，更新依赖时需要复核这项兼容处理。
+1. 在 **资源地址** 输入网页链接、分享文本、M3U8 地址或媒体直链。M3U8 和媒体直链可以直接下载。
+2. 选择 **分析资源**，查看当前会话可用的清晰度、编码、音轨和字幕。Bilibili 支持 BV、av、短链接、多 P、合集、系列与番剧。选集按顺序执行，每集开始前重新解析可用地址。
+3. 设置输出文件名和保存位置。在 **下载参数** 中调整并发数、重试次数与码率。码率为 `0` 时优先保留原始编码，格式不兼容时仍可能需要转码。
+4. 选择 **下载媒体**。支持暂停的任务可在传输阶段暂停和继续。任务卡支持复制流地址，音视频分离时会复制两条地址。转码和导出阶段不可暂停。
 
-Android 构建使用 JDK 17、AGP 9.1.1 和 Gradle 9.3.1，以识别 API 37.0 的 SDK 元数据。前台服务遵守系统后台运行时限；收到超时回调后停止服务并释放唤醒锁，不承诺无限后台运行。
+应用会保存未完成任务的请求参数和输出位置。重新启动后按顺序恢复意外中断的任务，手动暂停的任务等待用户继续，失败任务可单独重试。分片缓存通过校验后可复用。直链续传依赖服务器的 Range 支持及 ETag 或 Last-Modified 等校验信息。
 
-按架构发布 Android APK 时使用 `flutter build apk --release --split-per-abi`。CI 核对每个包的 ABI、Flutter / Rust 主库、64 位 ELF 的 16 KB 页对齐和 ZIP 对齐，拒绝混入不完整架构的产物。
+登录方式包括 Bilibili 扫码、支持平台上的内置授权浏览器和自定义请求头。清晰度、试看范围和字幕以站点对当前账号开放的内容为准。原生客户端通过系统安全存储保存凭据。Web 页面的令牌和登录凭据仅在当前页面会话内有效，刷新后可能需要重新输入。
 
-Windows 使用 `powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1` 构建。脚本从 NuGet 官方包接口获取固定版本的 CLI，失败时尝试微软公开 .NET 包源；每次下载有超时限制，并验证 SHA-256 与 Authenticode 签名。工具缓存在 `build/tools/nuget`，只修改当前进程的 PATH。CI 与本地使用同一脚本，PR 也会构建 Windows 包。
+## 记录保留与在线更新
 
-    flutter pub get --enforce-lockfile
-    flutter run
+![Segmeris 设置页，已选择退出应用时全部清空，显示实际安装版本和 GitHub 检查结果](docs/screenshots/settings-zh.png)
 
-Rust 库由 Cargokit 随 Flutter 构建。修改 Rust 对外接口后，使用与 rust/Cargo.toml 一致的 flutter_rust_bridge_codegen 版本重新生成绑定：
+**设置 → 完成记录保留时间** 支持长期保留、按天清理及 **退出应用时全部清空**。退出清空模式下，已完成的任务卡和历史记录仍在本次会话中显示，切换到后台不会清理。重新启动应用或刷新网页后，完成记录不再恢复。自动清理保留媒体文件、暂停任务、失败任务和其他未完成任务。Web 端清理仅作用于客户端记录与恢复信息，服务端任务和文件由 API 管理。
 
-    flutter_rust_bridge_codegen generate
+**设置 → 应用更新** 显示已安装版本和最近检查时间。应用在前台每两分钟检查一次 GitHub 稳定版，也可手动立即检查。配置[发布事件通知](docs/app-updates.md#启用发布通知)后，客户端收到发布事件即重新查询 GitHub。网络中断或 GitHub 限流可能延迟检查。
 
-Courierust 固定为 crates.io 发布的 **1.1.3**，仓库不维护 vendor 副本或本机路径补丁。提交 `rust/Cargo.lock` 与 `pubspec.lock`，CI 使用锁文件构建。应用、Rust core 和 Flutter 桥接包统一为 **1.1.0**；第三方依赖保留各自版本。发布标签必须为 `v1.1.0`，`scripts/check_versions.py` 会检查包版本与标签是否一致。
+选择更新后，客户端会下载与平台和架构匹配的安装包，核对文件长度、`SHA256SUMS` 和可用的 GitHub 摘要。Android 还会验证包名、版本名、递增的版本码和签名证书。Android 与 Windows 通过系统安装器或安装向导完成更新。Linux 和 macOS 打开已校验归档所在目录。Web 端在站点部署匹配版本后刷新。iOS 或缺少匹配安装包时，可查看官方发行说明。
 
-## 使用
+界面采用 Material 3 Expressive 组件、Material Symbols Rounded 图标和弹簧动效，支持动态配色、AMOLED 主题、明暗模式、字体选择及系统减少动效设置。布局根据屏幕宽度和字号调整，空间充足时并排展示资源与下载队列。下载进度独立刷新，媒体候选项按页显示。
 
-主题选择支持鼠标拖动、滚轮、触控板、滚动条和左右按钮，桌面端无需依赖触摸手势。
+## 媒体支持范围
 
-1. 粘贴媒体链接或页面地址。页面可先分析，再选择清晰度、编码与字幕。
-2. 设置文件名、目录和下载选项。码率设为 0 表示优先保留原始编码；容器不兼容时仍可能需要转码。
-3. 开始下载。在任务卡片中暂停、继续或复制实际流地址。转码和导出阶段不提供暂停。
-4. Android 完成后导出到公共 Downloads 目录；桌面端写入指定路径。字幕另存为同名 SRT。
-
-暂停在网络读取边界生效；正在等待的连接或读取会先返回或超时。服务器断开暂停中的连接后，继续下载会按校验信息续传或重新请求当前分片。链接可能带有有效期和访问限制，复制链接不等于复制登录权限。
-
-Bilibili 系列按顺序处理，每集开始前重新解析地址。登录只能获得当前账号实际拥有的清晰度和剧集权限；试看片段会明确标注。
-
-## HLS 支持范围
-
-| 项目 | 行为 |
+| 输入或处理方式 | 行为与限制 |
 | --- | --- |
-| 完整 VOD 播放列表 | 下载至 ENDLIST；主列表选择可用的最高带宽变体 |
-| AES-128 | 按密钥和 IV 解密；解密失败终止，不保存为成功产物 |
-| EXT-X-MAP | 缓存初始化段；保留声明时的密钥，每个 fMP4 分片可独立读取 |
-| BYTERANGE | 核对 206 响应的 Content-Range 和实际长度；支持连续省略偏移的范围 |
-| DISCONTINUITY | 保留分段边界；Android 转封装重建连续时间轴 |
-| 直播 / EVENT 未结束 | 明确拒绝；目前不提供持续录制 |
-| SAMPLE-AES / DRM | 不支持 |
+| HLS 点播 | 支持已结束的播放列表、主列表变体、独立音轨、AES-128、`EXT-X-MAP`、`BYTERANGE` 和 `DISCONTINUITY`。检查范围响应和分片长度 |
+| 直播与受保护内容 | 不支持持续录制、未结束的 EVENT 播放列表、SAMPLE-AES 或 DRM |
+| 转封装 | 直接复制压缩样本并重建 MP4 容器。Android 在发布到 MediaStore 前检查时长 |
+| 桌面转码 | Windows 支持 NVENC、AMF、Quick Sync 和 Media Foundation 硬件编码。Linux 支持 NVENC、Quick Sync、VAAPI 和 V4L2 M2M。外部 FFmpeg 还可提供 Rockchip MPP 或 macOS VideoToolbox |
+| 移动平台 | Android 使用 MediaCodec 和 MediaMuxer，iOS 使用 AVFoundation 和 VideoToolbox。设备编解码能力和后台执行时间受系统限制 |
 
-普通大文件以 64 KiB 块写盘，不受元数据读取的 64 MiB 内存上限限制。不支持 Range 的服务器从头传输；跨请求续传需要 ETag 或 Last-Modified 等校验信息。播放列表解析上限为 16 MiB，单个内存资源读取上限为 64 MiB。
+### 硬件编码
 
-分片请求保留底层错误信息。408、429 和服务端错误可重试，其他 4xx 直接失败；收到不匹配的字节区间、缺失的 Content-Range 或错误的分片长度时，不写入成功缓存。
+在 **下载参数** 中将视频码率设为正值即可请求 H.264 编码。桌面端先读取 FFmpeg 的编码器列表，再用 1280 × 720 的三帧画面试编码。硬件编码失败时会使用 `libx264` 重试。Linux 会依次检查可见的 DRM 渲染节点，运行账户须有相应设备的访问权限。
 
-## 转封装与 Android 时长
+视频码率为 `0` 时，FFmpeg 直接复制视频流。仅调整音频码率时会重新编码音轨，视频仍保留原始编码。**设置** 中的运行环境显示设备探测结果，任务卡显示当前任务实际采用的处理方式。Web 版使用 API 服务器的硬件和驱动。可通过 `FERRISLOAD_FFMPEG_PATH` 指定外部 FFmpeg 可执行文件，建议将匹配版本的 `ffprobe` 放在同一目录。
 
-快速模式复制压缩后的音视频样本，不重新编码。fMP4 与多个 MP4 分片需要重建完整容器，不能把分片拼接结果直接当作最终 MP4。Android 会检查电影头时长与媒体时长，并在 MediaStore 发布时写入时长；检查失败的文件不会作为成功任务导出。
+## Web 与 API 部署
 
-硬件编码能力取决于设备、驱动、分辨率和编码格式。程序会探测可用后端；硬件路径失败时按平台能力回退。FFmpeg 子进程有超时控制，输出时长无法验证时会报错。具体 Android 机型的相册显示、音画同步与 HDR 行为，仍应使用真机媒体样本验收。
+Web 客户端将资源分析和下载交给 Rust API。文件保存在服务器下载目录，浏览器仅展示进度和结果。前端静态文件与 API 分开部署。
 
-## 硬件编码
-
-流复制保留原始压缩数据，不调用硬件编码器；指定码率或媒体转换需要重新编码时，才进入编码路径。硬件编码不会加速 HTTP 下载。
-
-| 平台 | 已实现的路径 | 使用条件 |
-| --- | --- | --- |
-| Windows / Linux，NVIDIA | FFmpeg `h264_nvenc` | 显卡、驱动和 FFmpeg 构建均支持 NVENC |
-| Windows / Linux，AMD | FFmpeg `h264_amf`；Linux 也可使用 `h264_vaapi` | AMF 运行时或 VAAPI 驱动可用 |
-| Windows / Linux，Intel | FFmpeg `h264_qsv`；Linux 也可使用 `h264_vaapi` | Intel 媒体驱动可用 |
-| Linux SoC | FFmpeg `h264_v4l2m2m` | 内核驱动提供有状态 V4L2 M2M H.264 **编码器**，进程可访问对应 `/dev/video*` 节点 |
-| Linux，Rockchip MPP | FFmpeg `h264_rkmpp` | FFmpeg 构建包含 MPP 编码器，MPP 库和设备访问权限匹配 |
-| Android | 原生 MediaCodec + MediaMuxer | 固件提供兼容的 H.264 Surface 编码能力 |
-| macOS，包括 Apple 芯片 | FFmpeg `h264_videotoolbox` | VideoToolbox 编码器可用，硬件探测禁止软件回退 |
-| iOS / iPadOS | 原生 AVFoundation + VideoToolbox | H.264 会话初始化成功；iOS 17.4 及以上可检查硬件选择 |
-| HarmonyOS NEXT | 尚未实现 | 需要独立原生工程、HarmonyOS SDK 接入及真机验证 |
-
-Android 不按厂商品牌设置白名单。Amlogic、Allwinner、Qualcomm、Rockchip、MediaTek 和华为 Kirin 设备使用其 Android 兼容固件公开的编解码器。Android 10 及以上读取系统硬件标志，更早版本需要通过编码器名称判断。两者都不等于某个分辨率或码率一定可用：管线会检查格式能力、尝试初始化，必要时回退到兼容的软件编码器。能够运行 Android APK 的 HarmonyOS 设备走 Android 路径，不代表已经完成 HarmonyOS NEXT 原生移植。
-
-Linux 是否可用由内核和用户态接口决定，不能仅凭芯片品牌判断。只有解码能力的驱动、无状态 V4L2 解码接口和 Rockchip MPP 等厂商 SDK，都不能直接当作 V4L2 M2M 编码器使用。MPP 编码通过用户配置的 FFmpeg 构建接入，该构建必须提供 `h264_rkmpp` 编码器，例如 [ffmpeg-rockchip](https://github.com/nyanmisaka/ffmpeg-rockchip/wiki/Encoder)；只有 MPP 解码器并不够。项目不捆绑该构建，也没有直接链接厂商 MPP、CedarX 或 OpenMAX 库。VAAPI 当前使用 `/dev/dri/renderD128`。容器还需要显式开放设备节点并配置匹配驱动；默认 Docker 镜像没有自动配置 GPU 透传。
-
-桌面能力面板会按选择顺序列出所有通过三帧 720p 测试的编码器，并单独展示未通过项。探测失败可能源于硬件、驱动、FFmpeg 构建、设备权限或临时资源占用，不能据此判断应用只支持列表中第一个厂商。Android 展示系统声明的能力，iOS 检查会话初始化结果，早于 iOS 17.4 的系统将硬件能力标为未知；实际 iOS 导出由 AVFoundation 管理编码器选择。这些检查不能代替目标设备上的完整转码测试，项目不声称已完成所有芯片的真机验证。
-
-平台接口参考：[Android MediaCodecInfo](https://developer.android.com/reference/android/media/MediaCodecInfo)、[Apple 硬件编码器选择](https://developer.apple.com/documentation/videotoolbox/kvtvideoencoderspecification_requirehardwareacceleratedvideoencoder)、[HarmonyOS 原生视频编码](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/video-encoding/)。
-
-HarmonyOS 移植验证使用过 SDK 26.0.0.105 与 OHOS Flutter 3.47.7 预览版。隔离构建在 `material_ui 1.10.0` 的 `TargetPlatform.ohos` 分支检查处失败；当前依赖也未提供 Rust 桥接、安全存储、文件选择等功能的 OHOS 插件。安装 SDK 或生成 `ohos` 目录不等于完成原生适配，尚无通过验证的 HAP，OpenHarmony API 11 也未验证。
-
-若 NVIDIA 探测报告 `Driver does not support the required nvenc API version`，说明 FFmpeg 所需的 NVENC 接口高于当前驱动提供的版本。能力面板保留实际错误原因；需更新驱动或通过 `FERRISLOAD_FFMPEG_PATH` 指向兼容构建。仅安装新版本 FFmpeg 不会升级显卡驱动接口。Intel QSV 使用 NV12 软件帧输入，由编码器负责上传，避免强制创建纹理池导致部分驱动初始化失败。
-
-## Web 与 Docker API
-
-Web 界面将分析和下载交给 API 服务，文件保存在服务端。设置中配置 API 地址和令牌；非本机服务必须使用 HTTPS。浏览器凭据仅保留在当前页面会话中。
-
-    docker compose --profile api up -d
-
-| 方法 | 路径 | 用途 |
-| --- | --- | --- |
-| GET | /health | 健康检查 |
-| POST | /inspect | 分析媒体 |
-| POST | /download | 创建下载 |
-| GET | /status/:id | 查询进度 |
-| GET | /tasks | 列出任务 |
-| POST | /tasks/:id/pause | 暂停传输 |
-| POST | /tasks/:id/resume | 继续传输 |
-
-部署与请求格式见 [Docker 文档](DOCKER_README.md)。
-
-API 默认阻止私有、回环、链路本地及保留地址，包括 IPv4 映射 IPv6。检查覆盖重定向、分片、密钥和初始化段，并约束实际连接使用的解析地址。仅在需要访问可信 NAS 等内网来源时启用 FERRISLOAD_ALLOW_PRIVATE_NETWORKS=1。对外部署请配置 FERRISLOAD_API_TOKEN，并限制网络入口。
-
-TLS 保持证书验证。受管控网络可用 SEGMERIS_EXTRA_CA_FILE 指定额外 PEM / DER 根证书；多个路径使用操作系统的路径分隔符。
-
-## 网络错误排查
-
-播放列表下载和 FFmpeg 处理是两个阶段。播放列表尚未取得时，切换“FFmpeg stream copy”不能修复 HTTP 或 TLS 错误。日志会保留 TLS 错误链；HTTP 401、403、404 等确定性失败直接返回，408、429 和 5xx 仍允许重试。
-
-可用同一套网络实现检查响应，不需要启动 Flutter：
+在仓库根目录构建 API 镜像。以下命令适用于 POSIX shell，将端口仅绑定到本机，并将下载目录挂载到 `./downloads`。
 
 ```sh
-cargo run --manifest-path rust/Cargo.toml --locked --bin http_probe -- "https://example.com/video.m3u8"
+mkdir -p downloads
+docker build -f Dockerfile.api -t segmeris-api .
+docker run -d --name segmeris-api -p 127.0.0.1:3000:3000 \
+  -v "$PWD/downloads:/app/downloads" segmeris-api
+curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:3000/health
 ```
 
-`http_probe` 输出状态码、响应大小、主机和少量响应头，不输出 Cookie、响应正文或 URL 查询参数。非 2xx 响应以失败退出。
+确保容器用户 `appuser` 对挂载目录具有写权限。将 Web 发布包解压到 `web-dist` 后，可用 `python -m http.server 8080 --bind 127.0.0.1 --directory web-dist` 在本机预览。打开 `http://127.0.0.1:8080`，在设置中将 API 地址设为 `http://127.0.0.1:3000`。
 
-TLS 默认使用 Mozilla 根证书。Courierust 无法锚定交叉签名链时，客户端以相同信任集重新执行 rustls / WebPKI 验证；仍检查签名、主机名和有效期，重连使用已经通过地址策略的 IP。不会通过关闭验证或恢复已退役根证书解决兼容问题。`SEGMERIS_EXTRA_CA_FILE` 仅用于部署方明确配置的额外信任。
+远程 API 必须使用 HTTPS。对外部署时设置 `FERRISLOAD_API_TOKEN` 并限制访问范围。默认禁止访问私有、回环和链路本地媒体地址。需要访问可信内网媒体源时，可为 API 进程设置 `FERRISLOAD_ALLOW_PRIVATE_NETWORKS=1`。部署参数与接口格式见 [Docker 指南](DOCKER_README.md)。
 
-2026-11-08 复核的 `oss-hqwx-video.hqwx.com` issue 链接返回 **HTTP 404 / NoSuchKey**，响应头显示 `x-oss-cdn-auth: success`。源站报告对象不存在；客户端不能恢复这个对象，需要从原页面取得当前有效链接。程序会保留该错误原因，并在选择转码后端之前终止失败的播放列表请求。
+## 源码构建与验证
 
-## 工程与验证
+CI 使用 Flutter 3.50.0、Dart 3.14.0 和 Rust stable。Rust 最低版本为 1.89。Android 构建使用 JDK 17、Android SDK 37、Gradle 9.3.1 和 AGP 9.1.1。生成可覆盖安装的正式 APK 前，需配置[发布签名](docs/releasing.md#android-签名)。
 
-    lib/src/app/                  下载后端、平台桥接、设置与凭据
-    lib/src/home/                 任务状态与界面
-    rust/src/api/downloader.rs    下载流程与平台后端调度
-    rust/src/api/downloader/hls.rs HLS 资源、解密、缓存与合并
-    rust/src/api/downloader/transfer.rs 流式写盘、续传与 CDN 回退
-    rust/src/net/                 Courierust 流式传输适配与回归测试
-    rust/src/download_control.rs  任务暂停控制
-    rust/src/media_probe.rs       MP4 结构检查
-    rust/src/process.rs           子进程监督与超时
-    rust/src/api/bilibili/        Bilibili 接口、流选择与字幕
-    android/app/src/main/kotlin/  Android 媒体处理与公共存储
-    rust/fuzz/                    HLS 解析器模糊测试
+从源码运行桌面版需要 FFmpeg 和 ffprobe。Linux 编译安全存储插件需要 `libsecret-1-dev`。Windows 需要 Visual Studio 的“使用 C++ 的桌面开发”工作负载、与 MSVC 工具集匹配的 C++ ATL 组件以及符号链接权限。
 
-    python scripts/check_versions.py
-    flutter analyze
-    flutter test
-    cd rust
-    cargo fmt --all --check
-    cargo clippy --workspace --all-targets --features api-server --locked -- -D warnings
-    cargo test --workspace --features api-server --locked
-    cargo check -p segmeris-core --no-default-features --locked
-    # 使用本机 FFmpeg 验证三段 fMP4 的完整时长
-    cargo test fmp4_vod_remux_preserves_all_three_segments -- --ignored
-    # Android 真机或模拟器：在 android 目录运行 gradlew connectedDebugAndroidTest
-    # 需要 nightly 与 cargo-fuzz
-    cargo +nightly fuzz run hls -- -max_total_time=60
+```sh
+flutter pub get --enforce-lockfile
+flutter run
+```
 
-常规测试使用本地 HTTP 服务，不需要登录或访问公网。标记 ignored 的站点测试会访问真实服务，应单独运行；通过单元测试不代表所有 CDN、视频和设备都已覆盖。
+| 目标 | 命令 |
+| --- | --- |
+| Android 分架构 APK | `flutter build apk --release --split-per-abi` |
+| Windows x64 | `powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1` |
+| Linux / macOS | `flutter build linux --release` 或 `flutter build macos --release` |
+| Web | `flutter build web --release`，WebAssembly 构建追加 `--wasm` |
 
-提交问题时请提供平台版本、处理模式、脱敏日志和可复现的公开样本。不要提交 Cookie、SESSDATA、API Token 或带私人授权的链接。
+Cargokit 随 Flutter 编译 Rust 库。修改公开 Rust 接口后，使用与 `rust/Cargo.toml` 一致的 `flutter_rust_bridge_codegen` 执行 `flutter_rust_bridge_codegen generate`。依赖版本见[依赖说明](docs/dependencies.md)。
 
-许可证见 [LICENSE](LICENSE)。请只下载有权保存的内容。
+```sh
+python scripts/check_versions.py
+python scripts/check_app_identity.py
+flutter analyze --no-pub
+flutter test --no-pub
+cargo fmt --manifest-path rust/Cargo.toml --all --check
+cargo test --manifest-path rust/Cargo.toml --workspace --features api-server --locked
+```
+
+提交[问题报告](https://github.com/blueokanna/Segmeris/issues)时，请附平台、版本、处理模式、复现步骤及脱敏日志。请移除 Cookie、令牌和私人授权链接。
+
+## 许可证
+
+本项目采用 [PolyForm Strict License 1.0.0](LICENSE)。请仅下载有权保存的内容。

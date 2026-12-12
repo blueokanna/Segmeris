@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:segmeris/src/app/app_symbols.dart';
+import 'package:segmeris/src/app/app_motion.dart';
 import 'package:segmeris/src/app/app_localizations.dart';
 import 'package:segmeris/src/app/external_link.dart';
 import 'package:segmeris/src/rust/api/downloader.dart';
@@ -42,6 +44,7 @@ Future<String?> showBilibiliQrLoginDialog(
   required RequestContext requestContext,
 }) {
   return showDialog<String>(
+    animationStyle: SegmerisMotion.overlay(context),
     context: context,
     barrierDismissible: false,
     builder: (context) =>
@@ -163,8 +166,7 @@ class _BilibiliQrLoginDialogState extends State<_BilibiliQrLoginDialog> {
     }
   }
 
-  bool get _failed =>
-      _phase == _QrPhase.failed || _phase == _QrPhase.expired;
+  bool get _failed => _phase == _QrPhase.failed || _phase == _QrPhase.expired;
 
   Future<void> _openInBrowser() async {
     final l = AppLocalizations.of(context);
@@ -185,9 +187,9 @@ class _BilibiliQrLoginDialogState extends State<_BilibiliQrLoginDialog> {
     final l = AppLocalizations.of(context);
     final copied = await copyLink(_scanUrl);
     if (!mounted || !copied) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l.text('auth_browser_link_copied'))),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(l.text('auth_browser_link_copied'))));
   }
 
   @override
@@ -222,8 +224,11 @@ class _BilibiliQrLoginDialogState extends State<_BilibiliQrLoginDialog> {
                 child: _scanUrl.isEmpty
                     ? Center(
                         child: _phase == _QrPhase.failed
-                            ? Icon(Icons.error_outline, color: cs.error)
-                            : const CircularProgressIndicator(),
+                            ? Icon(AppSymbols.error, color: cs.error)
+                            : TickerMode(
+                                enabled: SegmerisMotion.enabled(context),
+                                child: const CircularProgressIndicator(),
+                              ),
                       )
                     : QrImageView(
                         key: const ValueKey('bilibili-qr'),
@@ -244,8 +249,8 @@ class _BilibiliQrLoginDialogState extends State<_BilibiliQrLoginDialog> {
               children: [
                 Icon(
                   _phase == _QrPhase.scanned
-                      ? Icons.phone_iphone_rounded
-                      : Icons.hourglass_empty_rounded,
+                      ? AppSymbols.phoneIphone
+                      : AppSymbols.hourglassEmpty,
                   size: 18,
                   color: cs.onSurfaceVariant,
                 ),
@@ -294,12 +299,12 @@ class _BilibiliQrLoginDialogState extends State<_BilibiliQrLoginDialog> {
                 children: [
                   FilledButton.tonalIcon(
                     onPressed: _openInBrowser,
-                    icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                    icon: const Icon(AppSymbols.openInNew, size: 18),
                     label: Text(l.text('qr_login_open_browser')),
                   ),
                   TextButton.icon(
                     onPressed: _copyLink,
-                    icon: const Icon(Icons.link_rounded, size: 18),
+                    icon: const Icon(AppSymbols.link, size: 18),
                     label: Text(l.text('auth_browser_copy_link')),
                   ),
                 ],
@@ -316,7 +321,7 @@ class _BilibiliQrLoginDialogState extends State<_BilibiliQrLoginDialog> {
         if (_failed)
           FilledButton.tonalIcon(
             onPressed: _start,
-            icon: const Icon(Icons.refresh_rounded, size: 18),
+            icon: const Icon(AppSymbols.refresh, size: 18),
             label: Text(l.text('qr_login_retry')),
           ),
       ],

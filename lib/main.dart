@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
+import 'package:segmeris/src/app/app_symbols.dart';
 import 'package:segmeris/src/app/app_localizations.dart';
 import 'package:segmeris/src/app/app_motion.dart';
 import 'package:segmeris/src/app/app_settings.dart';
@@ -80,7 +81,7 @@ class _SegmerisBootstrapState extends State<SegmerisBootstrap> {
             duration: media.disableAnimations
                 ? Duration.zero
                 : SegmerisMotion.medium,
-            curve: SegmerisMotion.standard,
+            curve: SegmerisMotion.effects,
             child: SegmerisApp(initialSettings: snapshot.requireData),
             builder: (context, opacity, child) =>
                 Opacity(opacity: opacity, child: child),
@@ -103,7 +104,7 @@ class _SegmerisBootstrapState extends State<SegmerisBootstrap> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.error_outline_rounded, size: 48),
+                            const Icon(AppSymbols.error, size: 48),
                             const SizedBox(height: 16),
                             const Text(
                               'Segmeris 初始化失败 / Initialization failed',
@@ -115,7 +116,7 @@ class _SegmerisBootstrapState extends State<SegmerisBootstrap> {
                               onPressed: () => setState(
                                 () => _initialization = widget.initialize(),
                               ),
-                              icon: const Icon(Icons.refresh_rounded),
+                              icon: const Icon(AppSymbols.refresh),
                               label: const Text('重试 / Retry'),
                             ),
                           ],
@@ -149,7 +150,7 @@ class SegmerisApp extends StatefulWidget {
   State<SegmerisApp> createState() => _SegmerisAppState();
 }
 
-class _SegmerisAppState extends State<SegmerisApp> {
+class _SegmerisAppState extends State<SegmerisApp> with WidgetsBindingObserver {
   late AppSettings _settings = widget.initialSettings;
   final _settingsWrites = AppSettingsSaveQueue();
   AppUpdateController? _updates;
@@ -157,7 +158,15 @@ class _SegmerisAppState extends State<SegmerisApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_initializeUpdates());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.inactive) {
+      _updates?.watch(state == AppLifecycleState.resumed);
+    }
   }
 
   Future<void> _initializeUpdates() async {
@@ -168,7 +177,12 @@ class _SegmerisAppState extends State<SegmerisApp> {
         return;
       }
       setState(() => _updates = updates);
-      await updates.check();
+      final state = WidgetsBinding.instance.lifecycleState;
+      updates.watch(
+        state == null ||
+            state == AppLifecycleState.resumed ||
+            state == AppLifecycleState.inactive,
+      );
     } catch (error) {
       debugPrint('Update checker initialization failed: $error');
     }
@@ -176,6 +190,7 @@ class _SegmerisAppState extends State<SegmerisApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _updates?.dispose();
     super.dispose();
   }
@@ -250,9 +265,9 @@ class _SegmerisAppState extends State<SegmerisApp> {
                 themeMode: _settings.themeMode,
                 themeAnimationDuration: SegmerisMotion.duration(
                   context,
-                  SegmerisMotion.theme,
+                  SegmerisMotion.medium,
                 ),
-                themeAnimationCurve: SegmerisMotion.standard,
+                themeAnimationCurve: SegmerisMotion.effects,
                 theme: _lightTheme,
                 darkTheme: _darkTheme,
                 builder: (context, child) {

@@ -2,7 +2,7 @@ name: segmeris
 description: "A Flutter application to download m3u8 video files using Rust for performance."
 publish_to: "none"
 
-version: 1.1.0+5001
+version: 1.1.1+5002
 
 environment:
   sdk: ">=3.14.0 <4.0.0"
@@ -11,11 +11,12 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  material_ui: ^1.11.1
+  material_ui: ^1.13.0
 
   rust_lib_segmeris:
     path: rust_builder
   flutter_rust_bridge: 2.13.0
+  crypto: ^3.0.8
   dynamic_color: 2.1.0
   file_picker: ^13.4.0
   flutter_inappwebview: 6.1.5
@@ -27,6 +28,7 @@ dependencies:
   path_provider: ^2.1.6
   qr_flutter: ^4.1.0
   url_launcher: ^6.3.3
+  web: ^1.1.2
 
 dev_dependencies:
   flutter_test:
@@ -41,7 +43,11 @@ flutter:
     - assets/fonts/huawei/LICENSE.txt
     - assets/fonts/google/OFL.txt
     - assets/fonts/google/TRADEMARKS.md
+    - assets/fonts/symbols/LICENSE.txt
   fonts:
+    - family: Segmeris Symbols
+      fonts:
+        - asset: assets/fonts/symbols/MaterialSymbolsRounded.ttf
     - family: Google Sans Flex
       fonts:
         - asset: assets/fonts/google/GoogleSansFlex.ttf

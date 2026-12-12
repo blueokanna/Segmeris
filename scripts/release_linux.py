@@ -43,7 +43,8 @@ def package(bundle, destination):
         if not (bundle / name).is_file():
             raise ValueError(f"Missing bundled runtime: {name}")
     env = dict(os.environ, LD_LIBRARY_PATH=str(bundle / "lib"))
-    pending = [bundle / "segmeris", *bundle.rglob("*.so"), *bundle.rglob("*.so.*")]
+    executables = [bundle / "segmeris", bundle / "tools/ffmpeg", bundle / "tools/ffprobe"]
+    pending = [*executables, *bundle.rglob("*.so"), *bundle.rglob("*.so.*")]
     inspected = set()
     systems = set()
     while pending:
@@ -67,13 +68,14 @@ def package(bundle, destination):
                 shutil.copy2(resolved, target)
             pending.append(target)
     # Every ELF in the final archive must resolve with only the bundled lib/ and system libraries.
-    for binary in [bundle / "segmeris", *bundle.rglob("*.so"), *bundle.rglob("*.so.*")]:
+    for binary in [*executables, *bundle.rglob("*.so"), *bundle.rglob("*.so.*")]:
         output = subprocess.check_output(["ldd", str(binary)], env=env, text=True)
         for _, path in parse_ldd(output):
             if not path.resolve().is_relative_to(bundle) and not str(path.resolve()).startswith(SYSTEM_ROOTS):
                 raise ValueError(f"Dependency still points outside the bundle/system: {path}")
     lines = ["System ELF dependencies observed on Ubuntu 22.04 x64 (not included):"]
-    packages = {"ca-certificates", "xdg-utils", "libgtk-3-0", "libsecret-1-0", "libjsoncpp25"}
+    packages = {"ca-certificates", "xdg-utils", "libgtk-3-0", "libsecret-1-0", "libjsoncpp25",
+                "libva2", "libva-drm2", "libdrm2", "libmfx1"}
     for path in sorted(systems):
         owner = subprocess.run(["dpkg-query", "-S", str(path)], text=True, capture_output=True)
         description = owner.stdout.strip() if owner.returncode == 0 else str(path)

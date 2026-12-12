@@ -24,18 +24,19 @@ void main() {
     'legacy constructors and preferences default to system font and no cleanup',
     () async {
       expect(_settings.font, AppFont.system);
-      expect(_settings.historyRetentionDays, 0);
+      expect(_settings.historyRetention, HistoryRetention.forever);
       final loaded = await AppSettings.load();
       expect(loaded.font, AppFont.system);
-      expect(loaded.historyRetentionDays, 0);
+      expect(loaded.historyRetention, HistoryRetention.forever);
     },
   );
 
   test(
     'font and every supported retention period survive persistence',
     () async {
-      expect(AppSettings.allowedHistoryRetentionDays, [
+      expect(HistoryRetention.values.map((policy) => policy.storedValue), [
         0,
+        -1,
         1,
         3,
         5,
@@ -47,13 +48,13 @@ void main() {
         180,
         365,
       ]);
-      for (final days in AppSettings.allowedHistoryRetentionDays) {
+      for (final policy in HistoryRetention.values) {
         await _settings
-            .copyWith(font: AppFont.harmonyGoogle, historyRetentionDays: days)
+            .copyWith(font: AppFont.harmonyGoogle, historyRetention: policy)
             .save();
         final loaded = await AppSettings.load();
         expect(loaded.font, AppFont.harmonyGoogle);
-        expect(loaded.historyRetentionDays, days);
+        expect(loaded.historyRetention, policy);
       }
     },
   );
@@ -67,11 +68,13 @@ void main() {
       });
       final loaded = await AppSettings.load();
       expect(loaded.font, AppFont.system);
-      expect(loaded.historyRetentionDays, 0);
-      expect(
-        _settings.copyWith(historyRetentionDays: 2).historyRetentionDays,
-        0,
-      );
+      expect(loaded.historyRetention, HistoryRetention.forever);
+      for (final value in [2, '7', false, null]) {
+        expect(
+          HistoryRetention.fromPreference(value),
+          HistoryRetention.forever,
+        );
+      }
     },
   );
 

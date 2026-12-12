@@ -1,182 +1,116 @@
-# Segmeris 1.1.0 - [简体中文](README.md)
+# Segmeris
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/SegmerisDark.jpg" />
-    <img src="assets/SegmerisLight.jpg" alt="Segmeris" width="20%" />
-  </picture>
-</p>
+[简体中文](README.md) · [Latest stable release](https://github.com/blueokanna/Segmeris/releases/latest) · [API deployment](DOCKER_README.md) · [App updates](docs/app-updates.md) · [Release guide](docs/releasing.md)
 
-Segmeris is a Flutter video downloader with a Rust engine for media discovery, HTTP transfer and download tasks. It supports HLS, direct media URLs and Bilibili pages, producing MP4 output. Android uses the system MediaCodec and MediaMuxer APIs and exports finished files to shared storage.
+Segmeris is a cross-platform media downloader for HLS video on demand, direct media URLs and Bilibili pages. The Flutter client handles stream selection, queues and task recovery. The Rust engine discovers media, transfers files and coordinates processing. Video is exported as MP4, with selected subtitles saved as a separate SRT file under the same basename.
 
-## Features
+![Segmeris web app showing an HLS source, a completed download and its history entry](docs/screenshots/home-en.png)
 
-- **HLS / M3U8:** master playlists, separate audio, AES-128, byte ranges and fMP4 initialization sections, with concurrent segment downloads, retries and verified caches.
-- **Bilibili:** BV / av links, b23.tv, multipart videos, collections, series and episodes. Quality tiers, previews, subtitles and CDN alternatives come from API responses. Separate video and audio streams download concurrently.
-- **Task controls:** pause or resume transfers and copy download URLs. Separate audio and video produce two links. Completed segments and safely resumable file data can be reused.
-- **Media processing:** stream copy where possible, encoding when requested or required by the output container. Desktop uses FFmpeg; Android uses MediaMuxer / MediaCodec; iOS uses AVFoundation / VideoToolbox.
-- **Authentication:** Bilibili QR login, an embedded authorization browser and custom request headers. Native credentials use platform secure storage; legacy plaintext values are removed after a verified migration.
-- **Interface:** Material 3 components, the 2021 typography scale, dynamic colors and AMOLED themes. Download settings expand on demand; narrow screens and large text use a single column, while wide screens keep a bounded content width. Animations respect the system reduced-motion setting.
+*Segmeris 1.1.1 (build 5002), WebAssembly release build. A local Segmeris API downloaded the repository’s [HLS fixture](android/app/src/androidTest/assets/hls-duration/index.m3u8) and remuxed it to MP4 with FFmpeg.*
 
-The application ID is `com.blue.segmeris`. Android package identity, Kotlin namespace, manifest components and Rust JNI class lookup use the same identifier. CI checks both source metadata and the final APK package ID and version. Android is a priority platform: codec capabilities select the hardware path, while emulator tests do not replace validation on vendor devices.
+## Installation
 
-## Install and build
+Choose a package for your platform and processor from [GitHub Releases](https://github.com/blueokanna/Segmeris/releases). Each stable release includes `SHA256SUMS` and `release-manifest.json` for checking file sizes and SHA-256 hashes.
 
-Published binaries are available from [Releases](https://github.com/blueokanna/Segmeris/releases).
+| Platform | Release asset | Installation and runtime requirements |
+| --- | --- | --- |
+| Android | `Segmeris-android-*.apk` | Choose `arm64-v8a`, `armeabi-v7a` or `x86_64`. Android uses system media components and exports to public Downloads by default |
+| Windows x64 | `Segmeris-windows-x64-setup.exe` or `Segmeris-windows-x64.zip` | The installer runs per user. Extract the entire ZIP for portable use. The embedded browser requires WebView2 |
+| Linux x64 | `Segmeris-linux-x64.tar.gz` | Extract the entire archive and install the GTK, Secret Service and other dependencies listed in `SYSTEM-DEPENDENCIES.txt` |
+| macOS | `Segmeris-macos-arm64.zip` or `Segmeris-macos-x64.zip` | Choose Apple silicon or Intel. Install FFmpeg and ffprobe separately |
+| Web | `Segmeris-web-js.zip` or `Segmeris-web-wasm.zip` | Serve the extracted files on a static host and connect to the [Segmeris API](#web-and-api-deployment) |
+| iOS | `Segmeris-ios-arm64-unsigned.ipa` | Optional unsigned archive. Installation requires an Apple signing identity and provisioning profile |
 
-See the [release guide](docs/releasing.md) for signing, version tags and artifacts. The app checks for stable releases after launch. A manual check is available in Settings.
+Windows and Linux release packages include FFmpeg and ffprobe. The Windows installer and executable lack Authenticode distribution signatures. The macOS builds lack Developer ID signatures and notarization. See the [release guide](docs/releasing.md) for packaging and signing details.
 
-Build with Flutter 3.50.0 (Dart 3.14.0), Rust 1.89 or newer and the toolchain for the target platform. Desktop media processing needs FFmpeg and ffprobe on PATH. Android does not need FFmpeg. Linux secure storage needs a Secret Service implementation and libsecret-1-dev at build time.
+## Downloads and recovery
 
-The embedded authorization browser stays on stable `flutter_inappwebview 6.1.5`. Its Android plugin references a default ProGuard file removed by AGP 9. The build generates a compatible script under `build/plugin-gradle`, replacing only those two references without modifying the Pub cache. An upstream script change fails the compatibility check and requires review when updating the dependency.
+1. Enter a page URL, shared text containing a link, an M3U8 URL or a direct media URL in **Source URL**. M3U8 and direct media links can start downloading immediately.
+2. Select **Analyze source** to inspect available qualities, codecs, audio streams and subtitles. Bilibili support includes BV and av identifiers, short links, multipart videos, collections, series and episodes. Queued episodes run in order, with fresh URLs resolved as each episode starts.
+3. Set the output filename and destination. **Download options** controls concurrency, retries and bitrates. A bitrate of `0` favors stream copy. Incompatible formats may require transcoding.
+4. Select **Download media**. During transfer, the task card offers pause and resume controls on supported downloads. Copying stream URLs returns both links for separate audio and video tracks. Pausing is unavailable during conversion and export.
 
-Android builds use JDK 17, AGP 9.1.1 and Gradle 9.3.1 to read API 37.0 SDK metadata. Foreground services respect system background time limits: the timeout callback stops the service and releases its wake lock. Indefinite background execution is not guaranteed.
+Segmeris saves request parameters and output locations for unfinished tasks. On restart, interrupted transfers resume in order, explicitly paused tasks wait for user input and failed tasks remain available for retry. The engine reuses validated segments. Direct file resumption depends on HTTP Range support and validators such as ETag or Last-Modified.
 
-Use `flutter build apk --release --split-per-abi` for architecture-specific Android packages. CI verifies each APK's ABI, Flutter/Rust runtime libraries, 16 KB ELF alignment for 64-bit libraries, and ZIP alignment; incomplete extra architectures fail validation.
+Authentication options include Bilibili QR sign-in, an embedded browser on supported platforms and custom headers. Account permissions determine available qualities, previews and subtitles. Native clients keep credentials in platform secure storage. Web tokens and login credentials last for the current page session and may need to be entered again after a reload.
 
-On Windows, run `powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1`. The script downloads a pinned NuGet CLI from the official package endpoint, with Microsoft's public .NET feed as a fallback. Downloads have timeouts; SHA-256 and Authenticode signatures are verified. The tool is cached under `build/tools/nuget` and added only to the current process PATH. CI uses the same script, including Windows builds for pull requests.
+## Record retention and updates
 
-    flutter pub get --enforce-lockfile
-    flutter run
+![Settings with Clear all on exit selected, installed version and a successful GitHub release check](docs/screenshots/settings-en.png)
 
-Cargokit compiles the Rust library during the Flutter build. After changing the Rust API, regenerate bindings with the flutter_rust_bridge_codegen version specified in rust/Cargo.toml:
+**Settings → Keep completed records** supports indefinite retention, timed cleanup and **Clear all on exit**. With the exit option selected, completed tasks and history stay visible during the current session, including while the app is in the background. Restarting the app or reloading the page clears those entries. Automatic cleanup preserves downloaded files, paused tasks, failures and other unfinished work. Web cleanup affects the client’s history and recovery data. The API manages server-side tasks and files independently.
 
-    flutter_rust_bridge_codegen generate
+**Settings → App updates** shows the installed version and the last successful check. The foreground app checks GitHub for stable releases every two minutes. Select **Check for updates** for an immediate check. When [release notifications](docs/app-updates.md#启用发布通知) are configured, a publication event triggers a fresh GitHub query. Network failures and GitHub rate limits can delay detection.
 
-Courierust is pinned to the published crates.io release **1.1.3**, without a vendor copy or local path patch. Commit both `rust/Cargo.lock` and `pubspec.lock`; CI builds against these locks. The app, Rust core and Flutter bridge use **1.1.0**. Third-party dependencies retain their own versions. Release tags must match `v1.1.0`; `scripts/check_versions.py` checks package and tag consistency.
+When you select an update, Segmeris downloads the matching package and checks its length, `SHA256SUMS` entry and GitHub digest when available. Android also checks the package name, version name and signing certificates, and requires a higher version code. Android and Windows hand off installation to the system or setup wizard. Linux and macOS open the folder containing the verified archive. The web client reloads once the host deploys a matching build. On iOS or when no compatible package is available, the client links to the official release notes.
 
-## Use
+The interface uses Material 3 Expressive components, Material Symbols Rounded and spring motion. It supports dynamic colors, AMOLED themes, light and dark modes, font selection and the system reduced-motion preference. The layout adapts to screen width and text size. Progress updates run independently of the source form and history. Long lists of media variants are paginated.
 
-The theme selector supports mouse dragging, wheel and trackpad scrolling, a visible scrollbar and previous/next buttons on desktop.
+## Media support
 
-1. Paste a media URL or page address. Analyze a page to choose quality, codec and subtitles.
-2. Set the filename, directory and download options. A bitrate of 0 requests stream copy; incompatible containers or codecs may still require encoding.
-3. Start the task. Its card provides pause, resume and actual stream URLs. Pause is available during transfer, not conversion or export.
-4. Android exports to public Downloads. Desktop writes to the selected path. Subtitles are saved as a separate SRT with the same basename.
-
-Pause takes effect at network read boundaries. An outstanding connection or read must first return or time out. If the server closes an idle connection, resuming validates the partial file or requests the current segment again. Copied URLs can expire and may still require the original authorization headers.
-
-Bilibili series are processed in order, resolving each episode when its turn begins. Login exposes only the formats and episodes available to that account. Preview clips are identified explicitly.
-
-## HLS coverage
-
-| Input | Behavior |
+| Source or operation | Behavior and limits |
 | --- | --- |
-| Finalized VOD playlist | Downloads through ENDLIST; selects the highest-bandwidth available master variant |
-| AES-128 | Decrypts with the declared key and IV; decryption errors fail the task |
-| EXT-X-MAP | Caches init sections with their declaration-time keys; each fMP4 part is independently readable |
-| BYTERANGE | Checks the Content-Range and actual length of 206 responses, including consecutive implicit offsets |
-| DISCONTINUITY | Preserves segment boundaries; Android remuxing rebuilds a continuous timeline |
-| Live / unfinished EVENT | Rejected explicitly; continuous recording is not implemented |
-| SAMPLE-AES / DRM | Unsupported |
+| HLS video on demand | Finalized playlists, master variants, separate audio, AES-128, `EXT-X-MAP`, `BYTERANGE` and `DISCONTINUITY`. Range responses and segment lengths are validated |
+| Live and protected streams | Continuous recording, unfinished EVENT playlists, SAMPLE-AES and DRM are unsupported |
+| Remuxing | Copies compressed samples and rebuilds the MP4 container. Android checks duration before publishing to MediaStore |
+| Desktop transcoding | Windows supports NVENC, AMF, Quick Sync and hardware Media Foundation. Linux supports NVENC, Quick Sync, VAAPI and V4L2 M2M. External FFmpeg builds can also provide Rockchip MPP or macOS VideoToolbox |
+| Mobile platforms | Android uses MediaCodec and MediaMuxer. iOS uses AVFoundation and VideoToolbox. Device codecs and OS background execution limits apply |
 
-Direct files stream to disk in 64 KiB blocks and are not constrained by the 64 MiB metadata memory limit. Servers without Range support transfer from the beginning. Cross-request resumption requires validators such as ETag or Last-Modified. Playlists are limited to 16 MiB; individual buffered resources are limited to 64 MiB.
+### Hardware encoding
 
-Segment failures preserve the underlying error. Requests can retry on 408, 429 and server errors; other 4xx responses fail immediately. Mismatched ranges, missing Content-Range headers and incorrect segment lengths are rejected before entering the verified cache.
+Set a positive video bitrate under **Download options** to request H.264 encoding. Segmeris reads FFmpeg’s encoder list and tests candidates by encoding three 1280 × 720 frames. If hardware encoding fails, the engine retries with `libx264`. Linux checks available DRM render nodes in order. The account running Segmeris needs access to the device.
 
-## Remuxing and Android duration
+With the video bitrate set to `0`, FFmpeg copies the video stream. Adjusting only the audio bitrate re-encodes the audio and preserves the original video. **Settings** shows detected capabilities. The task card identifies the processing mode used for a download. Web downloads use the API server’s hardware and drivers. To select an external FFmpeg executable, set `FERRISLOAD_FFMPEG_PATH` and place a matching `ffprobe` in the same directory.
 
-Quick conversion copies compressed samples without encoding them again. Fragmented MP4 and concatenated MP4 segments need a rebuilt container: raw concatenation is not a finalized movie. Android checks the movie-header duration against media duration and writes duration when publishing to MediaStore. Failed validation prevents a successful export.
+## Web and API deployment
 
-Hardware support depends on the device, driver, resolution and codec. The engine probes available backends and falls back where the platform supports it. FFmpeg processes have timeouts, and unverifiable output duration is an error. Gallery display, synchronization and HDR behavior still require testing on the actual Android devices used for release.
+The web client delegates analysis and downloads to the Rust API. Files remain in the server’s download directory. Deploy the static frontend and API separately.
 
-## Hardware encoding
-
-Stream copy preserves the compressed video and does not invoke a hardware encoder. Encoding is used when the requested bitrate or media conversion requires it. Hardware encoding does not accelerate HTTP downloads.
-
-| Platform | Implemented path | Requirements |
-| --- | --- | --- |
-| Windows / Linux, NVIDIA | FFmpeg `h264_nvenc` | A supported GPU, driver and FFmpeg build |
-| Windows / Linux, AMD | FFmpeg `h264_amf`; Linux can also use `h264_vaapi` | A working AMF runtime or VAAPI driver |
-| Windows / Linux, Intel | FFmpeg `h264_qsv`; Linux can also use `h264_vaapi` | A working Intel media driver |
-| Linux SoCs | FFmpeg `h264_v4l2m2m` | A kernel driver exposing a stateful V4L2 M2M H.264 **encoder**, with access to its `/dev/video*` nodes |
-| Linux, Rockchip MPP | FFmpeg `h264_rkmpp` | An FFmpeg build with the MPP encoder, matching MPP libraries and device access |
-| Android | Native MediaCodec + MediaMuxer | Firmware exposing compatible H.264 Surface encoding |
-| macOS, including Apple silicon | FFmpeg `h264_videotoolbox` | A usable VideoToolbox encoder; software fallback is disabled for the hardware probe |
-| iOS / iPadOS | Native AVFoundation + VideoToolbox | H.264 session initialization; hardware selection can be checked on iOS 17.4 and later |
-| HarmonyOS NEXT | Not implemented | Requires a separate native application, HarmonyOS SDK integration and device validation |
-
-Android codec selection is not restricted to a vendor whitelist. Amlogic, Allwinner, Qualcomm, Rockchip, MediaTek and Huawei Kirin devices use the codecs their Android-compatible firmware exposes. Android 10 and later provide hardware flags; older versions require codec-name heuristics. Neither is a guarantee that a particular resolution or bitrate works: the pipeline validates capabilities, tries initialization and can fall back to a compatible software encoder. A HarmonyOS device that runs the Android APK uses this Android path; it is not a native HarmonyOS NEXT port.
-
-Linux support is determined by the kernel and userspace API, not the SoC brand. A decoder-only driver, stateless V4L2 decoding interface or vendor SDK such as Rockchip MPP is not interchangeable with V4L2 M2M encoding. MPP encoding is available through an externally supplied FFmpeg build exposing `h264_rkmpp`, such as [ffmpeg-rockchip](https://github.com/nyanmisaka/ffmpeg-rockchip/wiki/Encoder); merely having an MPP decoder is insufficient. Segmeris does not bundle that build or directly link vendor MPP, CedarX or OpenMAX libraries. VAAPI currently uses `/dev/dri/renderD128`. Containers also need explicit device access and matching drivers; the default Docker image does not configure GPU passthrough.
-
-The desktop capability panel lists every encoder that passes a three-frame 720p test, in selection order. Failed probes are shown separately; they can indicate missing hardware, drivers, FFmpeg support, permissions or temporarily busy resources. They do not mean the application only supports the first GPU vendor shown. Android reports advertised capabilities; iOS checks session initialization and reports hardware availability as unknown before iOS 17.4. AVFoundation manages encoder selection for actual iOS exports. These checks do not replace end-to-end tests on the target device. No all-vendor hardware validation is claimed.
-
-Platform references: [Android MediaCodecInfo](https://developer.android.com/reference/android/media/MediaCodecInfo), [Apple hardware encoder selection](https://developer.apple.com/documentation/videotoolbox/kvtvideoencoderspecification_requirehardwareacceleratedvideoencoder), [HarmonyOS native video encoding](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/video-encoding/).
-
-An isolated HarmonyOS port was attempted with SDK 26.0.0.105 and the OHOS Flutter 3.47.7 preview. Compilation failed because `material_ui 1.10.0` does not handle `TargetPlatform.ohos`; the current dependencies also lack OHOS implementations for the Rust bridge, secure storage and file selection. Installing the SDK or generating an `ohos` directory does not complete native support. No HAP has passed validation, and OpenHarmony API 11 remains untested.
-
-If the NVIDIA probe reports `Driver does not support the required nvenc API version`, FFmpeg requires a newer NVENC interface than the installed driver exposes. The capability panel preserves the actual error. Update the driver or point `FERRISLOAD_FFMPEG_PATH` at a compatible build; installing newer FFmpeg does not update the driver's API. Intel QSV accepts NV12 software frames and handles upload internally, avoiding texture-pool initialization failures on some drivers.
-
-## Web and Docker API
-
-The web app delegates analysis and downloads to the API; files remain on the server. Configure the server URL and token in Settings. Non-local endpoints require HTTPS. Browser credentials are held only for the current page session.
-
-    docker compose --profile api up -d
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET | /health | Health check |
-| POST | /inspect | Discover media |
-| POST | /download | Create a task |
-| GET | /status/:id | Query progress |
-| GET | /tasks | List tasks |
-| POST | /tasks/:id/pause | Pause transfer |
-| POST | /tasks/:id/resume | Resume transfer |
-
-See [Docker documentation](DOCKER_README.md) for deployment and request formats.
-
-The API blocks private, loopback, link-local and reserved destinations by default, including IPv4-mapped IPv6. Enforcement covers redirects, segments, keys and init sections and uses the resolved address actually passed to the connection. Set FERRISLOAD_ALLOW_PRIVATE_NETWORKS=1 only for trusted internal sources such as a NAS. Configure FERRISLOAD_API_TOKEN and restrict inbound access for exposed deployments.
-
-TLS certificate validation remains enabled. Managed networks can add PEM / DER trust anchors through SEGMERIS_EXTRA_CA_FILE; multiple filenames use the operating system's path separator.
-
-## Diagnosing network errors
-
-Playlist retrieval and FFmpeg processing are separate stages. Switching to “FFmpeg stream copy” cannot fix an HTTP or TLS failure before the playlist is retrieved. Errors retain the TLS cause chain. Permanent HTTP failures such as 401, 403 and 404 return immediately; 408, 429 and 5xx responses remain retryable.
-
-Inspect a response through the same network implementation without starting Flutter:
+Run the following commands from the repository root in a POSIX shell. They build the API container, bind its port to loopback and mount `./downloads` for persistent output.
 
 ```sh
-cargo run --manifest-path rust/Cargo.toml --locked --bin http_probe -- "https://example.com/video.m3u8"
+mkdir -p downloads
+docker build -f Dockerfile.api -t segmeris-api .
+docker run -d --name segmeris-api -p 127.0.0.1:3000:3000 \
+  -v "$PWD/downloads:/app/downloads" segmeris-api
+curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:3000/health
 ```
 
-`http_probe` prints the status, response size, hostname and selected response headers. It does not print cookies, response bodies or URL query parameters. Non-2xx responses produce a failing exit status.
+Ensure the container’s `appuser` can write to the mounted directory. Extract a web release into `web-dist` and run `python -m http.server 8080 --bind 127.0.0.1 --directory web-dist` for local use. Open `http://127.0.0.1:8080` and set the API URL to `http://127.0.0.1:3000` in Settings.
 
-TLS uses Mozilla roots by default. When Courierust cannot anchor a cross-signed chain, the client retries with rustls / WebPKI against the same trust set. Signature, hostname and validity checks stay enabled, and reconnection uses the IP already checked by the address policy. Retired roots are not restored for compatibility. `SEGMERIS_EXTRA_CA_FILE` adds only the trust explicitly configured by the deployment operator.
+Remote APIs require HTTPS. Configure `FERRISLOAD_API_TOKEN` and restrict network access for exposed deployments. The API blocks private, loopback and link-local media sources by default. Set `FERRISLOAD_ALLOW_PRIVATE_NETWORKS=1` on the API process only when trusted internal sources are required. See the [Docker guide](DOCKER_README.md) for configuration and request formats.
 
-The `oss-hqwx-video.hqwx.com` issue URL checked on 2026-11-08 returned **HTTP 404 / NoSuchKey**, with `x-oss-cdn-auth: success`. The origin reports that the object does not exist. The client cannot restore it; obtain a current link from the source page. The application preserves this cause and stops the failed playlist request before selecting a transcoding backend.
+## Building and testing
 
-## Source layout and checks
+CI uses Flutter 3.50.0, Dart 3.14.0 and stable Rust. The minimum Rust version is 1.89. Android builds use JDK 17, Android SDK 37, Gradle 9.3.1 and AGP 9.1.1. Configure [release signing](docs/releasing.md#android-签名) before building APKs for in-place upgrades.
 
-    lib/src/app/                  Download backends, platform bridge and credentials
-    lib/src/home/                 Task state and UI
-    rust/src/api/downloader.rs    Pipeline and platform backend coordination
-    rust/src/api/downloader/hls.rs HLS resources, decryption, caching and assembly
-    rust/src/net/                 Courierust streaming adapter and regression tests
-    rust/src/api/downloader/transfer.rs Streaming files, resumption and CDN fallback
-    rust/src/download_control.rs  Cooperative task control
-    rust/src/media_probe.rs       MP4 structure validation
-    rust/src/process.rs           Child process supervision
-    rust/src/api/bilibili/        Bilibili API, stream selection and subtitles
-    android/app/src/main/kotlin/  Android media processing and storage
-    rust/fuzz/                    HLS parser fuzzing
+Running desktop builds from source requires FFmpeg and ffprobe. Linux needs `libsecret-1-dev` to compile the secure storage plugin. Windows needs the Visual Studio **Desktop development with C++** workload, the C++ ATL component matching the MSVC toolset and permission to create symbolic links.
 
-    python scripts/check_versions.py
-    flutter analyze
-    flutter test
-    cd rust
-    cargo fmt --all --check
-    cargo clippy --workspace --all-targets --features api-server --locked -- -D warnings
-    cargo test --workspace --features api-server --locked
-    cargo check -p segmeris-core --no-default-features --locked
-    # Verify three fMP4 segments using local FFmpeg
-    cargo test fmp4_vod_remux_preserves_all_three_segments -- --ignored
-    # Android device/emulator: run gradlew connectedDebugAndroidTest from android/
-    # Requires nightly and cargo-fuzz
-    cargo +nightly fuzz run hls -- -max_total_time=60
+```sh
+flutter pub get --enforce-lockfile
+flutter run
+```
 
-Regular tests use local HTTP fixtures and require neither credentials nor public network access. Ignored site tests contact live services and should run separately. Passing tests does not establish coverage of every CDN, media file or device.
+| Target | Command |
+| --- | --- |
+| Per-ABI Android APKs | `flutter build apk --release --split-per-abi` |
+| Windows x64 | `powershell -ExecutionPolicy Bypass -File scripts/build_windows.ps1` |
+| Linux / macOS | `flutter build linux --release` or `flutter build macos --release` |
+| Web | `flutter build web --release` or add `--wasm` for WebAssembly |
 
-Bug reports should include the platform version, processing mode, redacted logs and a reproducible public sample. Do not submit cookies, SESSDATA, API tokens or private signed links.
+Cargokit compiles the Rust library as part of the Flutter build. After changing the public Rust API, run `flutter_rust_bridge_codegen generate` with the version specified in `rust/Cargo.toml`. See the [dependency notes](docs/dependencies.md) for pinned versions.
 
-See [LICENSE](LICENSE). Download only content you are entitled to save.
+```sh
+python scripts/check_versions.py
+python scripts/check_app_identity.py
+flutter analyze --no-pub
+flutter test --no-pub
+cargo fmt --manifest-path rust/Cargo.toml --all --check
+cargo test --manifest-path rust/Cargo.toml --workspace --features api-server --locked
+```
+
+Include the platform, version, processing mode, reproduction steps and redacted logs in [issue reports](https://github.com/blueokanna/Segmeris/issues). Remove cookies, tokens and private signed URLs.
+
+## License
+
+Segmeris uses the [PolyForm Strict License 1.0.0](LICENSE). Download only content you have permission to save.

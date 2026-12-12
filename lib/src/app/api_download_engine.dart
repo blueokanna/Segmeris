@@ -43,6 +43,10 @@ class ApiDownloadEngine
   SharedPreferences? _preferences;
   final Duration _pollInterval;
   final _activeTasks = <String, String>{};
+  final _completedPaths = <String, String>{};
+
+  @override
+  String? takeResultPath(String output) => _completedPaths.remove(output);
 
   // Keep read-modify-write transactions and output ownership consistent across
   // engine instances in this isolate. Other browser tabs require server-side
@@ -105,6 +109,31 @@ class ApiDownloadEngine
     if (!await preferences.setString(taskMappingKey, jsonEncode(tasks))) {
       throw ApiEngineException('Could not update the stored API task mapping');
     }
+  });
+
+  @override
+  Future<void> retainRecoveryOutputs(Set<String> outputs) => _withMappings((
+    preferences,
+    tasks,
+  ) async {
+    final pending = outputs.map(_outputKey).toSet();
+    _unpersistedTaskIds.removeWhere(
+      (key, _) =>
+          key.startsWith('$taskMappingKey:') &&
+          !pending.contains(key) &&
+          !_ownedOutputs.contains(key),
+    );
+    final count = tasks.length;
+    tasks.removeWhere(
+      (output, _) =>
+          !outputs.contains(output) &&
+          !_ownedOutputs.contains(_outputKey(output)),
+    );
+    if (tasks.length == count) return;
+    final saved = tasks.isEmpty
+        ? await preferences.remove(taskMappingKey)
+        : await preferences.setString(taskMappingKey, jsonEncode(tasks));
+    if (!saved) throw ApiEngineException('Could not prune API resume handles');
   });
 
   @override
@@ -392,6 +421,7 @@ class ApiDownloadEngine
       throw ApiEngineException('A download already owns this output path');
     }
     _activeTasks[output] = '';
+    _completedPaths.remove(output);
     _lastOutputPath = null;
     try {
       var taskId = _unpersistedTaskIds[ownershipKey];
@@ -420,6 +450,12 @@ class ApiDownloadEngine
           await _removeTaskId(taskId!);
           taskId = null;
         }
+      }
+      if (taskId != null && recoveredStatus?['status'] == 'paused') {
+        // The journal never starts explicitly paused tasks until Resume.
+        // A missing resume endpoint must not invalidate a live task ID.
+        await _postJson('/tasks/${Uri.encodeComponent(taskId)}/resume', {});
+        recoveredStatus = null;
       }
       if (taskId == null) {
         final accepted = await _postJson('/download', {
@@ -483,12 +519,12 @@ class ApiDownloadEngine
         final percent = (status['progress_percent'] as num?)?.toDouble();
         final error = status['error'] as String?;
         final serverOutput = status['output_path'] as String?;
-        if (serverOutput != null && serverOutput.isNotEmpty) {
-          _lastOutputPath = serverOutput;
-        }
-
         switch (state) {
           case 'completed':
+            if (serverOutput != null && serverOutput.isNotEmpty) {
+              _completedPaths[output] = serverOutput;
+              _lastOutputPath = serverOutput;
+            }
             yield ProgressUpdate(
               message: message.isEmpty ? 'All tasks completed' : message,
               progress: 1.0,

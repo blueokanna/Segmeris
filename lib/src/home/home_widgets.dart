@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:segmeris/src/app/app_symbols.dart';
 import 'package:segmeris/src/app/app_localizations.dart';
 import 'package:segmeris/src/app/app_motion.dart';
 import 'package:segmeris/src/app/app_theme.dart';
@@ -7,11 +8,24 @@ import 'package:segmeris/src/rust/api/downloader.dart';
 
 export 'package:segmeris/src/app/app_motion.dart';
 
+/// Keep the output folder and filename visible on compact cards. The original
+/// path is used for the tooltip and all file operations, including UNC paths.
+String compactOutputPath(String path) {
+  if (path.startsWith('content://')) return path;
+  final separator = path.contains('\\') ? '\\' : '/';
+  final parts = path.split(separator);
+  if (parts.length < 4 || path.length < 42) return path;
+  return ['…', ...parts.skip(parts.length - 2)].join(separator);
+}
+
 Widget segmerisFadeScaleTransition(Widget child, Animation<double> animation) {
   return FadeTransition(
-    opacity: animation,
+    opacity: animation.drive(CurveTween(curve: SegmerisMotion.effects)),
     child: ScaleTransition(
-      scale: Tween<double>(begin: 0.985, end: 1).animate(animation),
+      scale: Tween<double>(
+        begin: 0.96,
+        end: 1,
+      ).chain(CurveTween(curve: SegmerisMotion.spatial)).animate(animation),
       child: child,
     ),
   );
@@ -21,9 +35,9 @@ Widget segmerisSharedAxisTransition(Widget child, Animation<double> animation) {
   final slide = Tween<Offset>(
     begin: const Offset(0, 0.045),
     end: Offset.zero,
-  ).animate(animation);
+  ).chain(CurveTween(curve: SegmerisMotion.spatial)).animate(animation);
   return FadeTransition(
-    opacity: animation,
+    opacity: animation.drive(CurveTween(curve: SegmerisMotion.effects)),
     child: SlideTransition(position: slide, child: child),
   );
 }
@@ -32,15 +46,17 @@ class SectionCard extends StatelessWidget {
   const SectionCard({
     super.key,
     required this.title,
-    required this.subtitle,
+    this.subtitle,
     required this.icon,
+    required this.iconShape,
     required this.child,
     this.trailing,
   });
 
   final String title;
-  final String subtitle;
+  final String? subtitle;
   final IconData icon;
+  final RoundedPolygon iconShape;
   final Widget child;
   final Widget? trailing;
 
@@ -50,51 +66,49 @@ class SectionCard extends StatelessWidget {
     final cs = t.colorScheme;
     final shapes = SegmerisShapes.of(context);
     final spacing = SegmerisSpacing.of(context);
-    return Container(
-      decoration: BoxDecoration(
+    return Material(
+      color: cs.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
         borderRadius: shapes.card,
-        color: cs.surfaceContainerLow,
-        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.55)),
+        side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.55)),
       ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: shapes.card,
-        clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            spacing.lg,
-            spacing.lg,
-            spacing.lg,
-            spacing.xl,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      borderRadius: shapes.sm,
-                      color: cs.primaryContainer,
-                    ),
-                    child: Icon(icon, color: cs.onPrimaryContainer),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          spacing.lg,
+          spacing.lg,
+          spacing.lg,
+          spacing.xl,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: ShapeDecoration(
+                    shape: MaterialShapeBorder(shape: iconShape),
+                    color: cs.primaryContainer,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          style: t.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
+                  child: Icon(icon, color: cs.onPrimaryContainer),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: t.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
                         ),
+                      ),
+                      if (subtitle case final text?) ...[
                         const SizedBox(height: 2),
                         Text(
-                          subtitle,
+                          text,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: t.textTheme.bodySmall?.copyWith(
@@ -102,18 +116,15 @@ class SectionCard extends StatelessWidget {
                           ),
                         ),
                       ],
-                    ),
+                    ],
                   ),
-                  if (trailing != null) ...[
-                    const SizedBox(width: 8),
-                    trailing!,
-                  ],
-                ],
-              ),
-              SizedBox(height: spacing.lg),
-              child,
-            ],
-          ),
+                ),
+                if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+              ],
+            ),
+            SizedBox(height: spacing.lg),
+            child,
+          ],
         ),
       ),
     );
@@ -138,17 +149,20 @@ class CandidateTile extends StatelessWidget {
     final t = Theme.of(context);
     final cs = t.colorScheme;
     final shapes = SegmerisShapes.of(context);
-    final quality = candidate.qualityLabel.trim();
+    final direct = candidate.extractor == 'direct';
+    final quality = direct
+        ? l.text('direct_media')
+        : candidate.qualityLabel.trim();
     final badge = candidate.qualityBadge.trim();
     final codec = candidate.codec.trim();
     final title = candidate.title.trim();
     return AnimatedSlide(
       duration: SegmerisMotion.duration(context, SegmerisMotion.medium),
-      curve: SegmerisMotion.emphasized,
+      curve: SegmerisMotion.spatial,
       offset: selected ? Offset.zero : const Offset(0, 0.018),
       child: AnimatedScale(
         duration: SegmerisMotion.duration(context, SegmerisMotion.medium),
-        curve: SegmerisMotion.emphasized,
+        curve: SegmerisMotion.spatial,
         scale: selected ? 1 : 0.986,
         child: Material(
           color: Colors.transparent,
@@ -158,7 +172,7 @@ class CandidateTile extends StatelessWidget {
             onTap: onTap,
             child: AnimatedContainer(
               duration: SegmerisMotion.duration(context, SegmerisMotion.medium),
-              curve: SegmerisMotion.emphasized,
+              curve: SegmerisMotion.effects,
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
               decoration: BoxDecoration(
                 borderRadius: shapes.md,
@@ -206,7 +220,7 @@ class CandidateTile extends StatelessWidget {
                         transitionBuilder: segmerisFadeScaleTransition,
                         child: selected
                             ? Icon(
-                                Icons.check_circle_rounded,
+                                AppSymbols.checkCircle,
                                 key: const ValueKey('selected-check'),
                                 color: cs.primary,
                               )
@@ -257,7 +271,7 @@ class CandidateTile extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 10),
-                  if (candidate.reason.isNotEmpty) ...[
+                  if (candidate.reason.isNotEmpty && !direct) ...[
                     Text(
                       candidate.reason,
                       maxLines: 2,
@@ -308,7 +322,7 @@ class QualityBadgePill extends StatelessWidget {
         children: [
           if (premium) ...[
             Icon(
-              Icons.workspace_premium_rounded,
+              AppSymbols.workspacePremium,
               size: 13,
               color: cs.onTertiaryContainer,
             ),
@@ -368,10 +382,14 @@ class _RevealMotionState extends State<RevealMotion>
     final start = widget.delay.inMicroseconds / duration.inMicroseconds;
     _controller.duration = duration;
     final curve = CurveTween(
-      curve: Interval(start, 1, curve: SegmerisMotion.emphasizedDecelerate),
+      curve: Interval(start, 1, curve: SegmerisMotion.slowSpatial),
     ).animate(_controller);
     _opacity = CurveTween(
-      curve: Interval(start, start + (1 - start) * 0.72, curve: Curves.easeOut),
+      curve: Interval(
+        start,
+        start + (1 - start) * 0.72,
+        curve: SegmerisMotion.effects,
+      ),
     ).animate(_controller);
     _scale = Tween<double>(begin: 0.985, end: 1).animate(curve);
     _slide = Tween<Offset>(
@@ -496,10 +514,13 @@ class RuntimeCapabilitiesPanel extends StatelessWidget {
           final report = snapshot.data;
           final content = AnimatedSwitcher(
             duration: SegmerisMotion.duration(context, SegmerisMotion.medium),
-            switchInCurve: SegmerisMotion.emphasizedDecelerate,
-            switchOutCurve: SegmerisMotion.emphasizedAccelerate,
             transitionBuilder: segmerisSharedAxisTransition,
-            child: report == null
+            child: snapshot.hasError
+                ? Text(
+                    l.text('not_available'),
+                    key: const ValueKey('capabilities-error'),
+                  )
+                : report == null
                 ? Row(
                     key: const ValueKey('capabilities-loading'),
                     children: [
@@ -531,7 +552,7 @@ class RuntimeCapabilitiesPanel extends StatelessWidget {
           if (!SegmerisMotion.enabled(context)) return content;
           return AnimatedSize(
             duration: SegmerisMotion.medium,
-            curve: SegmerisMotion.emphasized,
+            curve: SegmerisMotion.effects,
             alignment: Alignment.topCenter,
             child: content,
           );
@@ -558,7 +579,7 @@ class _RuntimeCapabilityContent extends StatelessWidget {
       children: [
         Row(
           children: [
-            Icon(Icons.memory_rounded, color: cs.primary),
+            Icon(AppSymbols.memory, color: cs.primary),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -617,7 +638,7 @@ class _RuntimeCapabilityContent extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.check_circle_rounded, size: 16, color: cs.primary),
+                  Icon(AppSymbols.checkCircle, size: 16, color: cs.primary),
                   const SizedBox(width: 8),
                   Expanded(child: Text(encoder, style: t.textTheme.bodySmall)),
                 ],
@@ -644,7 +665,7 @@ class _RuntimeCapabilityContent extends StatelessWidget {
                   ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.info_outline_rounded, size: 18),
+                    leading: const Icon(AppSymbols.info, size: 18),
                     title: Text(encoder, style: t.textTheme.bodySmall),
                     subtitle: switch (report.encoderDiagnostics[encoder]) {
                       final String reason => Text(
@@ -673,11 +694,7 @@ class _RuntimeCapabilityContent extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                Icons.info_outline_rounded,
-                size: 16,
-                color: cs.onSurfaceVariant,
-              ),
+              Icon(AppSymbols.info, size: 16, color: cs.onSurfaceVariant),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -726,9 +743,9 @@ class _CapabilityIndicator extends StatelessWidget {
         children: [
           Icon(
             switch (available) {
-              true => Icons.check_rounded,
-              false => Icons.close_rounded,
-              null => Icons.help_outline_rounded,
+              true => AppSymbols.check,
+              false => AppSymbols.close,
+              null => AppSymbols.help,
             },
             size: 15,
             color: foreground,
@@ -757,15 +774,11 @@ class DisplayPreviewCard extends StatelessWidget {
   const DisplayPreviewCard({
     super.key,
     required this.profile,
-    required this.mode,
     required this.localeLabel,
-    this.font = AppFont.system,
   });
 
   final AppThemeProfile profile;
-  final ThemeMode mode;
   final String localeLabel;
-  final AppFont font;
 
   @override
   Widget build(BuildContext context) {
@@ -776,87 +789,61 @@ class DisplayPreviewCard extends StatelessWidget {
     final isDark = previewTheme.brightness == Brightness.dark;
 
     return Container(
-      height:
-          234.0 +
-          (MediaQuery.textScalerOf(context).scale(16) - 16).clamp(
-                0,
-                double.infinity,
-              ) *
-              4,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         borderRadius: SegmerisShapes.of(context).card,
         color: cs.surfaceContainer,
         border: Border.all(color: cs.outlineVariant),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  profile.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: previewTheme.textTheme.labelLarge?.copyWith(
-                    color: cs.onSurface,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              AnimatedSwitcher(
-                duration: SegmerisMotion.duration(context, SegmerisMotion.fast),
-                transitionBuilder: segmerisFadeScaleTransition,
-                child: Icon(
-                  isDark ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
-                  key: ValueKey(isDark),
-                  color: cs.onSurface,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Expanded(
+          AnimatedSwitcher(
+            duration: SegmerisMotion.duration(context, SegmerisMotion.medium),
+            transitionBuilder: segmerisFadeScaleTransition,
             child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                borderRadius: SegmerisShapes.of(context).md,
-                color: cs.surface,
-                border: Border.all(color: cs.outlineVariant),
+              key: ValueKey(isDark),
+              width: 52,
+              height: 52,
+              decoration: ShapeDecoration(
+                color: cs.primary,
+                shape: MaterialShapeBorder(
+                  shape: isDark
+                      ? MaterialShapes.clover4Leaf
+                      : MaterialShapes.sunny,
+                ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Segmeris',
-                    style: previewTheme.textTheme.titleMedium?.copyWith(
-                      color: cs.onSurface,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    localeLabel,
-                    style: previewTheme.textTheme.bodySmall?.copyWith(
-                      color: cs.onSurfaceVariant,
-                    ),
-                  ),
-                  const Spacer(),
-                  Row(
-                    children: [
-                      PreviewMiniSwatch(color: profile.seed),
-                      const SizedBox(width: 8),
-                      PreviewMiniSwatch(color: profile.accent),
-                      const Spacer(),
-                      Icon(Icons.check_circle_rounded, color: cs.primary),
-                    ],
-                  ),
-                ],
+              child: Icon(
+                isDark ? AppSymbols.darkMode : AppSymbols.lightMode,
+                color: cs.onPrimary,
               ),
             ),
           ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  profile.name,
+                  style: previewTheme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  localeLabel,
+                  style: previewTheme.textTheme.bodySmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (MediaQuery.sizeOf(context).width >= 400)
+            for (final color in [cs.primary, cs.secondary, cs.tertiary])
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 8),
+                child: ThemeDot(color: color),
+              ),
         ],
       ),
     );
@@ -886,11 +873,13 @@ class ThemePaletteCard extends StatelessWidget {
       child: InkWell(
         borderRadius: shapes.md,
         onTap: onTap,
-        child: Container(
+        child: AnimatedContainer(
+          duration: SegmerisMotion.duration(context, SegmerisMotion.medium),
+          curve: SegmerisMotion.effects,
           width: 172,
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            borderRadius: shapes.md,
+            borderRadius: selected ? shapes.xl : shapes.lg,
             color: selected ? cs.primaryContainer : cs.surfaceContainerHigh,
             border: Border.all(
               color: selected ? cs.primary : cs.outlineVariant,
@@ -901,10 +890,12 @@ class ThemePaletteCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                height: 58,
+                height: 52,
                 decoration: BoxDecoration(
-                  borderRadius: shapes.sm,
-                  color: profile.canvasLight,
+                  borderRadius: shapes.md,
+                  color: t.brightness == Brightness.light
+                      ? profile.canvasLight
+                      : profile.canvasDark,
                 ),
                 child: Row(
                   children: [
@@ -921,9 +912,11 @@ class ThemePaletteCard extends StatelessWidget {
                       transitionBuilder: segmerisFadeScaleTransition,
                       child: selected
                           ? Icon(
-                              Icons.check_circle_rounded,
+                              AppSymbols.checkCircle,
                               key: ValueKey(profile.id),
-                              color: Colors.white.withValues(alpha: 0.95),
+                              color: t.brightness == Brightness.light
+                                  ? Colors.black87
+                                  : Colors.white,
                             )
                           : const SizedBox(width: 24),
                     ),
@@ -938,15 +931,6 @@ class ThemePaletteCard extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: t.textTheme.labelLarge?.copyWith(
                   fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                profile.description,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: t.textTheme.bodySmall?.copyWith(
-                  color: cs.onSurfaceVariant,
                 ),
               ),
             ],
@@ -1049,7 +1033,7 @@ class InspectionWarningData {
           scopeLabel: 'AUTH',
           codeLabel: code.toUpperCase(),
           message: message,
-          icon: Icons.shield_outlined,
+          icon: AppSymbols.shield,
           background: cs.errorContainer.withValues(alpha: 0.72),
           border: cs.error.withValues(alpha: 0.24),
           accent: cs.error,
@@ -1060,7 +1044,7 @@ class InspectionWarningData {
           scopeLabel: 'SITE',
           codeLabel: code.toUpperCase(),
           message: message,
-          icon: Icons.language_rounded,
+          icon: AppSymbols.language,
           background: cs.tertiaryContainer.withValues(alpha: 0.74),
           border: cs.tertiary.withValues(alpha: 0.24),
           accent: cs.tertiary,
@@ -1071,7 +1055,7 @@ class InspectionWarningData {
           scopeLabel: 'MEDIA',
           codeLabel: code.toUpperCase(),
           message: message,
-          icon: Icons.movie_creation_outlined,
+          icon: AppSymbols.movieCreation,
           background: cs.primaryContainer.withValues(alpha: 0.7),
           border: cs.primary.withValues(alpha: 0.24),
           accent: cs.primary,
@@ -1082,28 +1066,13 @@ class InspectionWarningData {
           scopeLabel: 'NOTICE',
           codeLabel: code.toUpperCase(),
           message: message,
-          icon: Icons.info_outline_rounded,
+          icon: AppSymbols.info,
           background: cs.surfaceContainerHigh.withValues(alpha: 0.74),
           border: cs.outlineVariant.withValues(alpha: 0.32),
           accent: cs.secondary,
           foreground: cs.onSurface,
         );
     }
-  }
-}
-
-class PreviewMiniSwatch extends StatelessWidget {
-  const PreviewMiniSwatch({super.key, required this.color});
-
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 18,
-      height: 18,
-      decoration: BoxDecoration(shape: BoxShape.circle, color: color),
-    );
   }
 }
 
@@ -1222,7 +1191,7 @@ class SmoothLinearProgressIndicator extends StatelessWidget {
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(end: target),
       duration: SegmerisMotion.duration(context, SegmerisMotion.medium),
-      curve: SegmerisMotion.linear,
+      curve: SegmerisMotion.effects,
       builder: (context, animatedValue, _) => ClipRRect(
         borderRadius: radius,
         child: LinearProgressIndicator(
@@ -1268,10 +1237,7 @@ class BatteryBanner extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(
-                  Icons.battery_saver_rounded,
-                  color: cs.onTertiaryContainer,
-                ),
+                Icon(AppSymbols.batterySaver, color: cs.onTertiaryContainer),
                 const SizedBox(width: 8),
                 Text(
                   title,
@@ -1302,22 +1268,4 @@ class BatteryBanner extends StatelessWidget {
       ),
     );
   }
-}
-
-class DownloadRecord {
-  const DownloadRecord({
-    required this.name,
-    required this.source,
-    required this.path,
-    required this.time,
-    this.taskId,
-  });
-
-  final String name;
-  final String source;
-  final String path;
-  final DateTime time;
-  final String? taskId;
-
-  String get id => taskId ?? '${time.microsecondsSinceEpoch}:$path';
 }

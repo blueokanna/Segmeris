@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:segmeris/src/app/app_symbols.dart';
 import 'package:segmeris/src/app/app_localizations.dart';
 import 'package:segmeris/src/app/app_theme.dart';
 import 'package:segmeris/src/home/home_widgets.dart';
@@ -40,14 +41,16 @@ class _HomeSeriesCardState extends State<HomeSeriesCard> {
     final collection = widget.collection;
     final entries = collection.entries;
     final enabled = !widget.running && !widget.analyzing;
-    final downloadable =
-        entries.where((entry) => entry.available && entry.pageUrl.isNotEmpty);
+    final downloadable = entries.where(
+      (entry) => entry.available && entry.pageUrl.isNotEmpty,
+    );
 
     return SectionCard(
       title: _kindLabel(l, collection.kind),
       subtitle:
           '${collection.title} · ${entries.length} ${l.text('episodes_unit')}',
-      icon: Icons.playlist_play_rounded,
+      icon: AppSymbols.playlistPlay,
+      iconShape: MaterialShapes.clamShell,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -61,9 +64,7 @@ class _HomeSeriesCardState extends State<HomeSeriesCard> {
               child: Row(
                 children: [
                   Icon(
-                    _listOpen
-                        ? Icons.expand_less_rounded
-                        : Icons.expand_more_rounded,
+                    _listOpen ? AppSymbols.expandLess : AppSymbols.expandMore,
                     size: 20,
                     color: cs.onSurfaceVariant,
                   ),
@@ -85,7 +86,7 @@ class _HomeSeriesCardState extends State<HomeSeriesCard> {
           ),
           AnimatedSize(
             duration: SegmerisMotion.duration(context, SegmerisMotion.medium),
-            curve: SegmerisMotion.emphasized,
+            curve: SegmerisMotion.effects,
             alignment: Alignment.topCenter,
             child: _listOpen && entries.isNotEmpty
                 ? ConstrainedBox(
@@ -110,10 +111,8 @@ class _HomeSeriesCardState extends State<HomeSeriesCard> {
               onPressed: enabled && downloadable.isNotEmpty
                   ? widget.onDownloadAll
                   : null,
-              icon: const Icon(Icons.download_for_offline_rounded),
-              label: Text(
-                '${l.text('download_all')} (${downloadable.length})',
-              ),
+              icon: const Icon(AppSymbols.downloadForOffline),
+              label: Text('${l.text('download_all')} (${downloadable.length})'),
             ),
           ),
         ],
@@ -187,8 +186,7 @@ class _EpisodeRow extends StatelessWidget {
                         : cs.surfaceContainerHigh,
                   ),
                   child: entry.current
-                      ? Icon(Icons.play_arrow_rounded,
-                          size: 18, color: cs.primary)
+                      ? Icon(AppSymbols.playArrow, size: 18, color: cs.primary)
                       : Text(
                           '${entry.index}',
                           style: t.textTheme.labelSmall?.copyWith(
@@ -211,8 +209,9 @@ class _EpisodeRow extends StatelessWidget {
                           color: disabled
                               ? cs.onSurfaceVariant.withValues(alpha: 0.55)
                               : cs.onSurface,
-                          fontWeight:
-                              entry.current ? FontWeight.w700 : FontWeight.w500,
+                          fontWeight: entry.current
+                              ? FontWeight.w700
+                              : FontWeight.w500,
                         ),
                       ),
                       if (entry.durationSeconds > 0 ||
@@ -250,7 +249,7 @@ class _EpisodeRow extends StatelessWidget {
                   ),
                 ),
                 if (entry.current)
-                  Icon(Icons.check_circle_rounded, size: 16, color: cs.primary),
+                  Icon(AppSymbols.checkCircle, size: 16, color: cs.primary),
               ],
             ),
           ),

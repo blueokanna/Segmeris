@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:segmeris/src/app/app_symbols.dart';
 import 'package:segmeris/src/app/app_localizations.dart';
 import 'package:segmeris/src/app/app_settings.dart';
 import 'package:segmeris/src/app/app_theme.dart';
@@ -92,7 +93,7 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
       _themeScroll.animateTo(
         target,
         duration: duration,
-        curve: SegmerisMotion.standard,
+        curve: SegmerisMotion.effects,
       );
     }
   }
@@ -126,6 +127,50 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
     final profile = _draft.themeProfile;
     final locale = _draft.locale;
 
+    final runtime = [
+      RuntimeCapabilitiesPanel(capabilities: _capabilities),
+      if (SegmerisPlatform.isWeb) ...[
+        const SizedBox(height: 18),
+        Text(l.text('api_base_url'), style: t.textTheme.labelLarge),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _apiUrlCtrl,
+          enabled: widget.enabled,
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+          decoration: InputDecoration(
+            hintText: 'http://localhost:3000',
+            helperText: l.text('api_base_url_hint'),
+            helperMaxLines: 3,
+          ),
+          onChanged: (value) {
+            final trimmed = value.trim();
+            if (trimmed.isNotEmpty && trimmed != _draft.apiBaseUrl) {
+              _updateDraft(_draft.copyWith(apiBaseUrl: trimmed));
+            }
+          },
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _apiTokenCtrl,
+          enabled: widget.enabled,
+          autocorrect: false,
+          obscureText: true,
+          decoration: InputDecoration(
+            hintText: 'Bearer token',
+            helperText: l.text('api_token_hint'),
+            helperMaxLines: 3,
+          ),
+          onChanged: (value) {
+            final trimmed = value.trim();
+            if (trimmed != _draft.apiToken) {
+              _updateDraft(_draft.copyWith(apiToken: trimmed));
+            }
+          },
+        ),
+      ],
+    ];
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
       child: SingleChildScrollView(
@@ -133,62 +178,28 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              l.text('appearance'),
+              l.text('settings'),
               style: t.textTheme.titleLarge?.copyWith(
                 fontWeight: FontWeight.w800,
               ),
             ),
             const SizedBox(height: 18),
-            DisplayPreviewCard(
-              profile: profile,
-              mode: mode,
-              localeLabel: l.localeLabel(locale),
-              font: _draft.font,
+            _HistoryRetentionField(
+              policy: _draft.historyRetention,
+              onChanged: (value) =>
+                  _updateDraft(_draft.copyWith(historyRetention: value)),
             ),
-            const SizedBox(height: 18),
-            RuntimeCapabilitiesPanel(capabilities: _capabilities),
             if (widget.updateController case final updates?) ...[
               const SizedBox(height: 16),
               AppUpdateCard(controller: updates, alwaysVisible: true),
             ],
-            if (SegmerisPlatform.isWeb) ...[
-              const SizedBox(height: 18),
-              Text(l.text('api_base_url'), style: t.textTheme.labelLarge),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _apiUrlCtrl,
-                enabled: widget.enabled,
-                keyboardType: TextInputType.url,
-                autocorrect: false,
-                decoration: InputDecoration(
-                  hintText: 'http://localhost:3000',
-                  helperText: l.text('api_base_url_hint'),
-                ),
-                onChanged: (value) {
-                  final trimmed = value.trim();
-                  if (trimmed.isNotEmpty && trimmed != _draft.apiBaseUrl) {
-                    _updateDraft(_draft.copyWith(apiBaseUrl: trimmed));
-                  }
-                },
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _apiTokenCtrl,
-                enabled: widget.enabled,
-                autocorrect: false,
-                obscureText: true,
-                decoration: InputDecoration(
-                  hintText: 'Bearer token',
-                  helperText: l.text('api_token_hint'),
-                ),
-                onChanged: (value) {
-                  final trimmed = value.trim();
-                  if (trimmed != _draft.apiToken) {
-                    _updateDraft(_draft.copyWith(apiToken: trimmed));
-                  }
-                },
-              ),
-            ],
+            const SizedBox(height: 20),
+            Text(l.text('appearance'), style: t.textTheme.titleMedium),
+            const SizedBox(height: 10),
+            DisplayPreviewCard(
+              profile: profile,
+              localeLabel: l.localeLabel(locale),
+            ),
             const SizedBox(height: 18),
             Text(l.text('mode'), style: t.textTheme.labelLarge),
             const SizedBox(height: 10),
@@ -201,23 +212,24 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
                     ? Axis.vertical
                     : Axis.horizontal,
                 selected: {mode},
+                selectedIcon: const Icon(AppSymbols.check, weight: 650),
                 onSelectionChanged: (selection) =>
                     _updateDraft(_draft.copyWith(themeMode: selection.first)),
                 segments: [
                   ButtonSegment(
                     value: ThemeMode.system,
                     label: Text(l.text('system')),
-                    icon: const Icon(Icons.brightness_auto),
+                    icon: const Icon(AppSymbols.brightnessAuto),
                   ),
                   ButtonSegment(
                     value: ThemeMode.light,
                     label: Text(l.text('light')),
-                    icon: const Icon(Icons.light_mode),
+                    icon: const Icon(AppSymbols.lightMode),
                   ),
                   ButtonSegment(
                     value: ThemeMode.dark,
                     label: Text(l.text('dark')),
-                    icon: const Icon(Icons.dark_mode),
+                    icon: const Icon(AppSymbols.darkMode),
                   ),
                 ],
               ),
@@ -233,26 +245,26 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
                   tooltip: MaterialLocalizations.of(context)
                       .previousPageTooltip,
                   onPressed: () => _pageThemes(-1),
-                  icon: const Icon(Icons.chevron_left_rounded),
+                  icon: const Icon(AppSymbols.chevronLeft),
                 ),
                 const SizedBox(width: 8),
                 IconButton.filledTonal(
                   key: const ValueKey('theme-next'),
                   tooltip: MaterialLocalizations.of(context).nextPageTooltip,
                   onPressed: () => _pageThemes(1),
-                  icon: const Icon(Icons.chevron_right_rounded),
+                  icon: const Icon(AppSymbols.chevronRight),
                 ),
               ],
             ),
             const SizedBox(height: 10),
             SizedBox(
               height:
-                  186.0 +
+                  136.0 +
                   (MediaQuery.textScalerOf(context).scale(14) - 14).clamp(
                         0,
                         double.infinity,
                       ) *
-                      4,
+                      2,
               child: Listener(
                 onPointerSignal: _scrollThemes,
                 child: ScrollConfiguration(
@@ -316,7 +328,7 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
                 context: context,
                 applicationName: 'Segmeris',
               ),
-              icon: const Icon(Icons.info_outline_rounded),
+              icon: const Icon(AppSymbols.info),
               label: Text(MaterialLocalizations.of(context).licensesPageTitle),
             ),
             const SizedBox(height: 20),
@@ -339,42 +351,7 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
               ],
             ),
             const SizedBox(height: 20),
-            KeyedSubtree(
-              key: ValueKey((
-                'retention-labels',
-                Localizations.localeOf(context),
-              )),
-              child: DropdownMenu<int>(
-                key: const ValueKey('settings-history-retention'),
-                initialSelection: AppSettings.normalizeHistoryRetentionDays(
-                  _draft.historyRetentionDays,
-                ),
-                expandedInsets: EdgeInsets.zero,
-                menuHeight: 320,
-                label: Text(l.text('history_retention')),
-                onSelected: (value) {
-                  if (value != null) {
-                    _updateDraft(_draft.copyWith(historyRetentionDays: value));
-                  }
-                },
-                dropdownMenuEntries: [
-                  for (final days in AppSettings.allowedHistoryRetentionDays)
-                    DropdownMenuEntry(
-                      value: days,
-                      label: days == 0
-                          ? l.text('history_retention_never')
-                          : l
-                                .text('history_retention_days')
-                                .replaceAll('{days}', '$days'),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              l.text('history_retention_hint'),
-              style: t.textTheme.bodySmall,
-            ),
+            ...runtime,
             const SizedBox(height: 20),
             AuthorizationSettingsPanel(
               enabled: widget.enabled,
@@ -406,6 +383,63 @@ class _HomeSettingsSheetState extends State<HomeSettingsSheet> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _HistoryRetentionField extends StatelessWidget {
+  const _HistoryRetentionField({required this.policy, required this.onChanged});
+
+  final HistoryRetention policy;
+  final ValueChanged<HistoryRetention> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    return Column(
+      key: ValueKey(Localizations.localeOf(context)),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DropdownMenu<HistoryRetention>(
+          key: const ValueKey('settings-history-retention'),
+          label: Text(l.text('history_retention')),
+          leadingIcon: const Icon(AppSymbols.history),
+          initialSelection: policy,
+          expandedInsets: EdgeInsets.zero,
+          menuHeight: 320,
+          onSelected: (value) {
+            if (value != null) onChanged(value);
+          },
+          dropdownMenuEntries: [
+            for (final option in HistoryRetention.values)
+              DropdownMenuEntry(
+                value: option,
+                label: switch (option) {
+                  HistoryRetention.forever => l.text('history_retention_never'),
+                  HistoryRetention.untilExit => l.text(
+                    'history_retention_exit',
+                  ),
+                  HistoryRetention.oneDay => l.text(
+                    'history_retention_one_day',
+                  ),
+                  _ =>
+                    l
+                        .text('history_retention_days')
+                        .replaceAll('{days}', '${option.storedValue}'),
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          l.text(
+            policy == HistoryRetention.untilExit
+                ? 'history_retention_exit_hint'
+                : 'history_retention_hint',
+          ),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
     );
   }
 }

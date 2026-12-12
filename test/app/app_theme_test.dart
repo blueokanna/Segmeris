@@ -1,10 +1,32 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:segmeris/src/app/app_symbols.dart';
 import 'package:segmeris/src/app/app_theme.dart';
 import 'package:segmeris/src/home/home_widgets.dart';
 
 void main() {
+  test(
+    'expressive motion keeps opacity bounded and spatial motion settles',
+    () {
+      var previous = 0.0;
+      for (var i = 0; i <= 1000; i++) {
+        final opacity = SegmerisMotion.effects.transform(i / 1000);
+        expect(opacity, inInclusiveRange(previous, 1));
+        previous = opacity;
+      }
+      expect(previous, 1);
+      for (final curve in [
+        SegmerisMotion.spatial,
+        SegmerisMotion.slowSpatial,
+      ]) {
+        expect(curve.transform(0), 0);
+        expect(curve.transform(.99999), closeTo(1, .001));
+        expect(curve.transform(1), 1);
+      }
+    },
+  );
+
   testWidgets('long chip labels wrap within narrow large-text layouts', (
     tester,
   ) async {
@@ -22,7 +44,7 @@ void main() {
                     MiniChip(label: 'YouTube · Bilibili'),
                     MiniChip(
                       label: 'Long localized hardware decoder capabilities',
-                      icon: Icons.memory_rounded,
+                      icon: AppSymbols.memory,
                     ),
                   ],
                 ),
@@ -187,6 +209,15 @@ void main() {
       for (final brightness in Brightness.values) {
         final theme = buildAppTheme(profile, brightness);
         expect(theme.useMaterial3, isTrue);
+        expect(
+          theme.filledButtonTheme.variant,
+          StyleVariant.material3Expressive,
+        );
+        expect(
+          theme.outlinedButtonTheme.variant,
+          StyleVariant.material3Expressive,
+        );
+        expect(theme.iconButtonTheme.variant, StyleVariant.material3Expressive);
         final foreground = theme.colorScheme.onSurface.computeLuminance();
         for (final surface in [
           theme.colorScheme.surface,

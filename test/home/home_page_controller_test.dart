@@ -2,6 +2,35 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:segmeris/src/home/home_page_controller.dart';
 
 void main() {
+  test('transfer progress only invalidates task rows until completion', () {
+    final controller = HomePageController();
+    addTearDown(controller.dispose);
+    final id = controller.beginDownloadTask(
+      fileName: 'video.mp4',
+      sourcePage: 'https://example.com/video',
+      status: 'Preparing',
+    );
+    var primary = 0;
+    var history = 0;
+    var tasks = 0;
+    controller.primary.addListener(() => primary++);
+    controller.history.addListener(() => history++);
+    controller.tasks.addListener(() => tasks++);
+    for (var i = 0; i < 100; i++) {
+      controller.updateDownloadTask(id, 'Downloading media', i / 100);
+    }
+    expect((primary, history, tasks), (0, 0, 100));
+    controller.completeDownloadTask(
+      id: id,
+      finalPath: '/video.mp4',
+      fileName: 'video.mp4',
+      sourcePage: 'https://example.com/video',
+      completedStatus: 'Completed',
+    );
+    expect((primary, history, tasks), (1, 1, 101));
+    expect(controller.history.value.single.taskId, id);
+  });
+
   test('terminal download states ignore late and duplicate events', () {
     final controller = HomePageController();
     addTearDown(controller.dispose);

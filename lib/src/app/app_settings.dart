@@ -5,6 +5,33 @@ import 'app_theme.dart';
 import 'credential_store.dart';
 import 'download_engine.dart';
 
+enum HistoryRetention {
+  forever(0),
+  untilExit(-1),
+  oneDay(1),
+  threeDays(3),
+  fiveDays(5),
+  sevenDays(7),
+  fifteenDays(15),
+  thirtyDays(30),
+  sixtyDays(60),
+  ninetyDays(90),
+  halfYear(180),
+  oneYear(365);
+
+  const HistoryRetention(this.storedValue);
+
+  /// Positive values retain the day counts used by earlier releases.
+  final int storedValue;
+
+  Duration? get maxAge => storedValue > 0 ? Duration(days: storedValue) : null;
+
+  static HistoryRetention fromPreference(Object? value) => values.firstWhere(
+    (policy) => value is int && policy.storedValue == value,
+    orElse: () => forever,
+  );
+}
+
 class AppSettings {
   const AppSettings({
     required this.themeProfileId,
@@ -14,7 +41,7 @@ class AppSettings {
     required this.apiBaseUrl,
     required this.apiToken,
     this.font = AppFont.system,
-    this.historyRetentionDays = 0,
+    this.historyRetention = HistoryRetention.forever,
   });
 
   final String themeProfileId;
@@ -25,25 +52,7 @@ class AppSettings {
   final String apiToken;
   final AppFont font;
 
-  /// Zero disables automatic cleanup. Cleanup removes records, never videos.
-  final int historyRetentionDays;
-
-  static const allowedHistoryRetentionDays = <int>[
-    0,
-    1,
-    3,
-    5,
-    7,
-    15,
-    30,
-    60,
-    90,
-    180,
-    365,
-  ];
-
-  static int normalizeHistoryRetentionDays(int value) =>
-      allowedHistoryRetentionDays.contains(value) ? value : 0;
+  final HistoryRetention historyRetention;
 
   Locale get locale => parseLocaleTag(localeTag);
 
@@ -62,7 +71,7 @@ class AppSettings {
     String? apiBaseUrl,
     String? apiToken,
     AppFont? font,
-    int? historyRetentionDays,
+    HistoryRetention? historyRetention,
   }) {
     return AppSettings(
       themeProfileId: themeProfileId ?? this.themeProfileId,
@@ -72,9 +81,7 @@ class AppSettings {
       apiBaseUrl: apiBaseUrl ?? this.apiBaseUrl,
       apiToken: apiToken ?? this.apiToken,
       font: font ?? this.font,
-      historyRetentionDays: historyRetentionDays == null
-          ? this.historyRetentionDays
-          : normalizeHistoryRetentionDays(historyRetentionDays),
+      historyRetention: historyRetention ?? this.historyRetention,
     );
   }
 
@@ -138,21 +145,23 @@ class AppSettings {
         (font) => font.name == prefs.getString('font'),
         orElse: () => AppFont.system,
       ),
-      historyRetentionDays: normalizeHistoryRetentionDays(
-        prefs.getInt('historyRetentionDays') ?? 0,
+      historyRetention: HistoryRetention.fromPreference(
+        prefs.get('historyRetentionDays'),
       ),
     );
   }
 
   Future<void> save() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setInt(
+      'historyRetentionDays',
+      historyRetention.storedValue,
+    )) {
+      throw StateError('Could not save the completed-record retention setting');
+    }
     await prefs.setString('themeMode', themeMode.name);
     await prefs.setString('themeProfileId', themeProfileId);
     await prefs.setString('font', font.name);
-    await prefs.setInt(
-      'historyRetentionDays',
-      normalizeHistoryRetentionDays(historyRetentionDays),
-    );
     await prefs.setString('localeTag', localeTag);
     await prefs.setBool('autoOpenAuthBrowser', autoOpenAuthBrowser);
     await prefs.setString('apiBaseUrl', apiBaseUrl);

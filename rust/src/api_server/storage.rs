@@ -80,7 +80,7 @@ impl TaskStore {
     }
 
     /// Reserve a known output before returning HTTP 202. Identical retry requests
-    /// reuse the task ID, including a completion whose response the client lost.
+    /// reuse the task ID while the transfer is live or its output still exists.
     pub(super) fn insert_if_output_available(
         &self,
         task_id: String,
@@ -88,42 +88,44 @@ impl TaskStore {
         output: Option<String>,
     ) -> Result<QueueTask, DeleteTaskError> {
         let mut state = self.lock();
-        if output.is_none()
-            && let Some((id, _)) = state.tasks.iter().find(|(id, task)| {
-                matches!(
-                    task.status.as_str(),
-                    "queued" | "running" | "paused" | "completed"
-                ) && state.requests.get(*id).is_some_and(|old| old == &request)
-            })
-        {
-            return Ok(QueueTask::Existing(id.clone()));
-        }
-        if let Some(ref path) = output {
-            let key = output_key(path)?;
-            for (id, task) in &state.tasks {
+        let key = output.as_deref().map(output_key).transpose()?;
+        let mut missing = None;
+        for (id, task) in &state.tasks {
+            if let Some(ref key) = key {
                 let Some(ref owned) = task.output_path else {
                     continue;
                 };
-                if same_output_path(&key, &output_key(owned)?) {
-                    let same_request = state
-                        .requests
-                        .get(id)
-                        .is_some_and(|old| old.same_effective_download(&request));
-                    if same_request
-                        && matches!(
-                            task.status.as_str(),
-                            "queued" | "running" | "paused" | "completed"
-                        )
-                    {
+                if !same_output_path(key, &output_key(owned)?) {
+                    continue;
+                }
+                if !state
+                    .requests
+                    .get(id)
+                    .is_some_and(|old| old.same_effective_download(&request))
+                {
+                    return Err(DeleteTaskError::OutputInUse);
+                }
+            } else if state.requests.get(id) != Some(&request) {
+                continue;
+            }
+            match task.status.as_str() {
+                "queued" | "running" | "paused" => return Ok(QueueTask::Existing(id.clone())),
+                "completed" => {
+                    // A file can be moved outside Segmeris. Drop its stale reservation
+                    // only on a definite absence, never on an I/O or permission error.
+                    if completed_file_exists(task)? {
                         return Ok(QueueTask::Existing(id.clone()));
                     }
-                    // A failed task may leave reusable partial data. Permit only
-                    // the same request to retry it; never hand another source its output.
-                    if task.status != "failed" || !same_request {
-                        return Err(DeleteTaskError::OutputInUse);
-                    }
+                    missing = Some(id.clone());
                 }
+                "failed" => continue,
+                _ if key.is_some() => return Err(DeleteTaskError::OutputInUse),
+                _ => continue,
             }
+        }
+        if let Some(id) = missing {
+            state.tasks.remove(&id);
+            state.requests.remove(&id);
         }
         let mut task = DownloadStatus::queued(task_id.clone(), request.url.clone());
         task.output_path = output;
@@ -180,6 +182,20 @@ impl TaskStore {
 
     pub fn get(&self, task_id: &str) -> Option<DownloadStatus> {
         self.lock().tasks.get(task_id).cloned()
+    }
+
+    pub(super) fn resume_status(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<DownloadStatus>, DeleteTaskError> {
+        let task = self.get(task_id);
+        if let Some(ref status) = task
+            && status.status == "completed"
+            && !completed_file_exists(status)?
+        {
+            return Ok(None);
+        }
+        Ok(task)
     }
 
     pub fn list(&self) -> Vec<DownloadStatus> {
@@ -324,6 +340,19 @@ fn confined_output_path(root: &Path, output: &str) -> Result<PathBuf, DeleteTask
         ));
     }
     Ok(root.join(name))
+}
+
+fn completed_file_exists(task: &DownloadStatus) -> Result<bool, DeleteTaskError> {
+    let path = task
+        .output_path
+        .as_deref()
+        .ok_or(DeleteTaskError::InvalidOutput("Missing output path"))?;
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && meta.len() > 0 => Ok(true),
+        Ok(_) => Err(DeleteTaskError::InvalidOutput("Invalid completed output")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn output_key(output: &str) -> Result<PathBuf, DeleteTaskError> {
@@ -587,6 +616,9 @@ mod delete_tests {
             QueueTask::Inserted
         );
         for status in ["queued", "running", "paused", "completed"] {
+            if status == "completed" {
+                std::fs::write(&output, b"media").unwrap();
+            }
             store.update_progress("first", status, "state", None, None);
             assert_eq!(
                 store
@@ -599,6 +631,38 @@ mod delete_tests {
                 QueueTask::Existing("first".into())
             );
             assert_eq!(store.list().len(), 1);
+        }
+    }
+
+    #[test]
+    fn moved_output_is_queued_again_for_explicit_and_inferred_names() {
+        for inferred in [false, true] {
+            let directory = TestDirectory::new();
+            let output = directory.0.join("same.mp4").to_string_lossy().into_owned();
+            let store = TaskStore::new();
+            let mut original = request("https://example.com/video");
+            if inferred {
+                original.output_filename = None;
+            }
+            let reserved = (!inferred).then(|| output.clone());
+            store
+                .insert_if_output_available("first".into(), original.clone(), reserved.clone())
+                .unwrap();
+            store.claim_output("first", &output).unwrap();
+            std::fs::write(&output, b"media").unwrap();
+            store.mark_completed("first", output.clone());
+            assert!(store.resume_status("first").unwrap().is_some());
+            std::fs::rename(&output, directory.0.join("moved.mp4")).unwrap();
+            assert!(store.resume_status("first").unwrap().is_none());
+            assert_eq!(
+                store
+                    .insert_if_output_available("retry".into(), original, reserved)
+                    .unwrap(),
+                QueueTask::Inserted
+            );
+            store.claim_output("retry", &output).unwrap();
+            assert!(store.get("first").is_none());
+            assert_eq!(store.get("retry").unwrap().status, "queued");
         }
     }
 

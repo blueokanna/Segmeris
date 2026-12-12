@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:segmeris/src/app/app_symbols.dart';
 import 'package:segmeris/src/app/app_localizations.dart';
 import 'package:segmeris/src/app/app_settings.dart';
 import 'package:segmeris/src/app/app_theme.dart';
@@ -156,11 +157,11 @@ void main() {
       '【哔哩哔哩】一个很长的分享标题 https://b23.tv/fixture?share_source=copy_web',
     );
     await tester.pump();
-    expect(find.byIcon(Icons.close_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.content_paste_rounded), findsOneWidget);
+    expect(find.byIcon(AppSymbols.close), findsOneWidget);
+    expect(find.byIcon(AppSymbols.contentPaste), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    await tester.tap(find.widgetWithIcon(IconButton, Icons.tune_rounded));
+    await tester.tap(find.widgetWithIcon(IconButton, AppSymbols.tune));
     await tester.pumpAndSettle();
     expect(find.byType(HomeSettingsSheet), findsOneWidget);
     final palette = find.byKey(const ValueKey('theme-palette-scroll'));

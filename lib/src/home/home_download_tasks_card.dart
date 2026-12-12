@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:segmeris/src/app/app_symbols.dart';
 import 'package:segmeris/src/app/app_localizations.dart';
 import 'package:segmeris/src/app/app_theme.dart';
 import 'package:segmeris/src/home/home_page_controller.dart';
@@ -38,11 +39,10 @@ class _HomeDownloadTasksCardState extends State<HomeDownloadTasksCard> {
     return SectionCard(
       title: l.text('active_downloads'),
       subtitle: '${l.text('running_downloads')}: $runningCount',
-      icon: Icons.downloading_rounded,
+      icon: AppSymbols.downloading,
+      iconShape: MaterialShapes.cookie6Sided,
       child: AnimatedSwitcher(
         duration: SegmerisMotion.duration(context, SegmerisMotion.slow),
-        switchInCurve: SegmerisMotion.decelerate,
-        switchOutCurve: SegmerisMotion.accelerate,
         transitionBuilder: segmerisFadeScaleTransition,
         child: tasks.isEmpty
             ? _EmptyDownloadTasks(key: const ValueKey('empty-download-tasks'))
@@ -53,7 +53,7 @@ class _HomeDownloadTasksCardState extends State<HomeDownloadTasksCard> {
                     Padding(
                       key: ValueKey(entry.$2.id),
                       padding: EdgeInsets.only(
-                        bottom: entry.$1 == tasks.length - 1 ? 0 : 10,
+                        bottom: entry.$1 == visibleTasks.length - 1 ? 0 : 10,
                       ),
                       child: RepaintBoundary(
                         child: _DownloadTaskTile(
@@ -73,7 +73,7 @@ class _HomeDownloadTasksCardState extends State<HomeDownloadTasksCard> {
                           onPressed: page == 0
                               ? null
                               : () => setState(() => _page = page - 1),
-                          icon: const Icon(Icons.chevron_left_rounded),
+                          icon: const Icon(AppSymbols.chevronLeft),
                         ),
                         Text('${page + 1} / $pageCount'),
                         IconButton(
@@ -81,7 +81,7 @@ class _HomeDownloadTasksCardState extends State<HomeDownloadTasksCard> {
                           onPressed: page + 1 >= pageCount
                               ? null
                               : () => setState(() => _page = page + 1),
-                          icon: const Icon(Icons.chevron_right_rounded),
+                          icon: const Icon(AppSymbols.chevronRight),
                         ),
                       ],
                     ),
@@ -110,7 +110,7 @@ class _EmptyDownloadTasks extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.download_for_offline_outlined, color: cs.onSurfaceVariant),
+          Icon(AppSymbols.downloadForOffline, color: cs.onSurfaceVariant),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -146,24 +146,24 @@ class _DownloadTaskTile extends StatelessWidget {
     final cs = t.colorScheme;
     final shapes = SegmerisShapes.of(context);
     final failed = task.error != null;
-    final completed = task.resultPath != null && !failed;
+    final completed = task.isCompleted;
     final (tone, foreground, icon) = failed
-        ? (cs.errorContainer, cs.onErrorContainer, Icons.error_outline_rounded)
+        ? (cs.errorContainer, cs.onErrorContainer, AppSymbols.error)
         : completed
         ? (
             cs.secondaryContainer,
             cs.onSecondaryContainer,
-            Icons.check_circle_outline_rounded,
+            AppSymbols.checkCircle,
           )
         : (
             cs.primaryContainer.withValues(alpha: 0.74),
             cs.onPrimaryContainer,
-            Icons.downloading_rounded,
+            AppSymbols.downloading,
           );
 
     return AnimatedContainer(
       duration: SegmerisMotion.duration(context, SegmerisMotion.medium),
-      curve: SegmerisMotion.emphasized,
+      curve: SegmerisMotion.effects,
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -176,13 +176,41 @@ class _DownloadTaskTile extends StatelessWidget {
         children: [
           Row(
             children: [
-              StatusPulseDot(
-                active: task.running && !task.paused,
-                color: foreground,
-                size: 10,
+              AnimatedContainer(
+                duration: SegmerisMotion.duration(
+                  context,
+                  SegmerisMotion.medium,
+                ),
+                curve: SegmerisMotion.effects,
+                width: 34,
+                height: 34,
+                decoration: ShapeDecoration(
+                  color: foreground.withValues(alpha: 0.12),
+                  shape: MaterialShapeBorder(
+                    shape: failed
+                        ? MaterialShapes.diamond
+                        : completed
+                        ? MaterialShapes.cookie9Sided
+                        : task.paused
+                        ? MaterialShapes.square
+                        : MaterialShapes.circle,
+                  ),
+                ),
+                child: AnimatedSwitcher(
+                  duration: SegmerisMotion.duration(
+                    context,
+                    SegmerisMotion.fast,
+                  ),
+                  transitionBuilder: segmerisFadeScaleTransition,
+                  child: Icon(
+                    task.paused ? AppSymbols.pause : icon,
+                    key: ValueKey((failed, completed, task.paused)),
+                    size: 20,
+                    fill: completed || failed ? 1 : 0,
+                    color: foreground,
+                  ),
+                ),
               ),
-              const SizedBox(width: 10),
-              Icon(icon, size: 18, color: foreground),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -212,16 +240,6 @@ class _DownloadTaskTile extends StatelessWidget {
                   ),
                 ),
               ),
-              if ((failed || task.interrupted) && !task.running)
-                IconButton(
-                  onPressed: () => onRetry(task.id),
-                  icon: const Icon(Icons.refresh_rounded),
-                  tooltip: l.text(
-                    task.interrupted ? 'resume_download' : 'retry',
-                  ),
-                  visualDensity: VisualDensity.compact,
-                  color: foreground,
-                ),
             ],
           ),
           const SizedBox(height: 10),
@@ -232,10 +250,10 @@ class _DownloadTaskTile extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            task.interrupted
-                ? l.text('download_interrupted')
-                : task.paused
+            task.paused
                 ? l.text('download_paused')
+                : task.interrupted
+                ? l.text('download_interrupted')
                 : task.status,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -250,9 +268,7 @@ class _DownloadTaskTile extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  task.backend == 'yt-dlp'
-                      ? Icons.hub_rounded
-                      : Icons.memory_rounded,
+                  task.backend == 'yt-dlp' ? AppSymbols.hub : AppSymbols.memory,
                   size: 16,
                   color: foreground,
                 ),
@@ -274,15 +290,29 @@ class _DownloadTaskTile extends StatelessWidget {
           Wrap(
             spacing: 8,
             children: [
-              if (onRemove != null && !task.running)
+              if ((failed || task.interrupted) && !task.running)
+                IconButton.filledTonal(
+                  onPressed: () => onRetry(task.id),
+                  icon: Icon(
+                    task.interrupted
+                        ? AppSymbols.playArrow
+                        : AppSymbols.refresh,
+                  ),
+                  tooltip: l.text(
+                    task.interrupted ? 'resume_download' : 'retry',
+                  ),
+                ),
+              if (onRemove != null && completed)
+                IconButton(
+                  onPressed: () => onRemove!(task.id),
+                  icon: const Icon(AppSymbols.delete),
+                  tooltip: l.text('delete_download_title'),
+                )
+              else if (onRemove != null && !task.running)
                 TextButton.icon(
                   onPressed: () => onRemove!(task.id),
-                  icon: const Icon(Icons.delete_outline_rounded),
-                  label: Text(
-                    l.text(
-                      completed ? 'delete_download_title' : 'remove_record',
-                    ),
-                  ),
+                  icon: const Icon(AppSymbols.delete),
+                  label: Text(l.text('remove_record')),
                 ),
               if (onTogglePause != null && task.canPause)
                 TextButton.icon(
@@ -290,9 +320,7 @@ class _DownloadTaskTile extends StatelessWidget {
                       ? null
                       : () => onTogglePause!(task.id),
                   icon: Icon(
-                    task.paused
-                        ? Icons.play_arrow_rounded
-                        : Icons.pause_rounded,
+                    task.paused ? AppSymbols.playArrow : AppSymbols.pause,
                   ),
                   label: Text(
                     l.text(task.paused ? 'resume_download' : 'pause_download'),
@@ -310,18 +338,23 @@ class _DownloadTaskTile extends StatelessWidget {
                     );
                   }
                 },
-                icon: const Icon(Icons.link_rounded),
+                icon: const Icon(AppSymbols.link),
                 label: Text(l.text('copy_download_links')),
               ),
             ],
           ),
           const SizedBox(height: 6),
-          Text(
-            task.resultPath ?? task.sourcePage,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: t.textTheme.bodySmall?.copyWith(
-              color: foreground.withValues(alpha: 0.72),
+          Tooltip(
+            message: task.resultPath ?? task.sourcePage,
+            child: Text(
+              task.resultPath == null
+                  ? task.sourcePage
+                  : compactOutputPath(task.resultPath!),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.textTheme.bodySmall?.copyWith(
+                color: foreground.withValues(alpha: 0.72),
+              ),
             ),
           ),
         ],

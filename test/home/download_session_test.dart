@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:segmeris/src/home/download_session.dart';
 import 'package:segmeris/src/home/download_task_request.dart';
 import 'package:segmeris/src/home/home_page_controller.dart';
-import 'package:segmeris/src/home/home_widgets.dart';
 import 'package:segmeris/src/rust/api/downloader.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -115,7 +114,7 @@ void main() {
     },
   );
 
-  test('retention keeps boundary, future and unfinished records, and never deletes for zero', () {
+  test('timed retention keeps boundary, future and unfinished records', () {
     final now = DateTime.utc(2026, 1, 20);
     final old = now.subtract(const Duration(days: 8));
     final boundary = now.subtract(const Duration(days: 7));
@@ -157,8 +156,9 @@ void main() {
           ),
       ],
     );
-    expect(controller.pruneHistory(0, now: now), isFalse);
-    expect(controller.pruneHistory(7, now: now), isTrue);
+    final result = controller.pruneHistory(const Duration(days: 7), now: now);
+    expect(result.pruned, isTrue);
+    expect(result.nextExpiry, now);
     expect(controller.value.history.map((record) => record.id), [
       'boundary',
       'future',

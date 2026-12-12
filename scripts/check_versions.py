@@ -21,6 +21,10 @@ def match(path, pattern):
 
 def main():
     expected = match("pubspec.yaml", r"^version: (\d+\.\d+\.\d+)\+\d+$")
+    build = match("pubspec.yaml", r"^version: \d+\.\d+\.\d+\+([1-9]\d*)$")
+    resource = match("windows/runner/Runner.rc", r"^#define VERSION_AS_NUMBER ([\d,]+)$")
+    if resource != f"{expected.replace('.', ',')},{build}":
+        raise SystemExit(f"Windows resource does not match {expected}+{build}")
     versions = {}
     for path in ("rust/Cargo.toml", "rust/core/Cargo.toml", "rust/fuzz/Cargo.toml"):
         versions[path] = tomllib.loads(read(path))["package"]["version"]

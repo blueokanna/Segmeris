@@ -5,11 +5,32 @@ use super::*;
 #[path = "hls_stream_tests.rs"]
 mod tests;
 
+/// Hash exactly the bytes accepted by the file, including the initialization
+/// section and decrypted payload. Resume still verifies the on-disk file.
+struct SegmentWriter {
+    file: std::fs::File,
+    digest: Sha256,
+    length: u64,
+}
+
+impl Write for SegmentWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let written = self.file.write(bytes)?;
+        self.digest.update(&bytes[..written]);
+        self.length += written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
 fn stream_resource(
     client: &SyncHttpClient,
     request: &HlsResourceRequest,
     headers: &[(String, String)],
-    output: &mut std::fs::File,
+    output: &mut impl Write,
 ) -> Result<()> {
     let mut response = match request.byte_range {
         Some((start, end)) => client.stream_range(&request.url, headers, start, end)?,
@@ -124,7 +145,11 @@ pub(super) fn download_segment_to_cache(
         let mut last_error = None;
         for attempt in 1..=retries.max(1) {
             let attempt_result: Result<()> = (|| {
-                let mut output = std::fs::File::create(&staged)?;
+                let mut output = SegmentWriter {
+                    file: std::fs::File::create(&staged)?,
+                    digest: Sha256::new(),
+                    length: 0,
+                };
                 if let Some(init) = init {
                     output.write_all(init)?;
                 }
@@ -141,10 +166,10 @@ pub(super) fn download_segment_to_cache(
                 } else {
                     stream_resource(client, request, headers, &mut output)?;
                 }
-                output.sync_all()?;
-                drop(output);
-                let length = std::fs::metadata(&staged)?.len();
-                let digest = hash_file(&staged)?;
+                output.file.sync_all()?;
+                drop(output.file);
+                let length = output.length;
+                let digest = hex::encode(output.digest.finalize());
                 let mut metadata = std::fs::File::create(&staged_receipt)?;
                 writeln!(metadata, "{cache_key}\n{length}\n{digest}")?;
                 metadata.sync_all()?;

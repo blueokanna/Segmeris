@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:segmeris/src/app/app_symbols.dart';
 import 'package:segmeris/src/app/app_localizations.dart';
 import 'package:segmeris/src/app/app_settings.dart';
 import 'package:segmeris/src/app/brand_logo.dart';
@@ -62,6 +63,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final _formKey = GlobalKey<FormState>();
   final _urlCtrl = TextEditingController();
   final _fileNameCtrl = TextEditingController(text: 'video.mp4');
+  String _suggestedName = 'video.mp4';
   final _concurrencyCtrl = TextEditingController(text: '6');
   final _retriesCtrl = TextEditingController(text: '5');
   final _vBitrateCtrl = TextEditingController(text: '0');
@@ -79,8 +81,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String? _sessionError;
   Timer? _checkpointTimer;
   Timer? _retentionTimer;
+  // A removal is durable once both recovery slots have passed this revision.
+  int _removalRevision = 0;
+  int _savedRemovalRevision = 0;
   final Set<String> _activeTaskIds = {};
   final Set<String> _removingRecords = {};
+  final Set<String> _retiredCredentialIds = {};
 
   /// Subtitle pick of the current inspection; reset to the episode default
   /// whenever a new analysis replaces it.
@@ -116,10 +122,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(HomePage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.settings.historyRetentionDays !=
-            widget.settings.historyRetentionDays &&
+    if (oldWidget.settings.historyRetention !=
+            widget.settings.historyRetention &&
         _sessionReady) {
-      _pruneHistory();
+      if (_sessionOnlyHistory) _removalRevision++;
+      _refreshRetention();
+      // Leaving session-only mode also commits the records still on screen.
+      unawaited(_checkpointQuietly());
     }
     if (widget.downloadEngine == null &&
         (oldWidget.settings.apiBaseUrl != widget.settings.apiBaseUrl ||
@@ -136,7 +145,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _checkpointTimer?.cancel();
     _retentionTimer?.cancel();
-    _pageController.removeListener(_scheduleCheckpoint);
+    _pageController.tasks.removeListener(_scheduleCheckpoint);
+    _pageController.history.removeListener(_scheduleCheckpoint);
     if (_sessionReady) unawaited(_checkpointQuietly());
     _urlCtrl.dispose();
     _fileNameCtrl.dispose();
@@ -163,19 +173,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           : await DownloadSession.fromJson(json);
       if (!mounted) return;
       if (session != null) {
-        _retryRequests.addAll(session.requests);
-        _pageController.restoreDownloads(
-          tasks: session.tasks,
-          history: session.history,
+        _restoreDownloads(
+          _sessionOnlyHistory ? session.unfinishedOnly() : session,
         );
+        // Older web journals may still map a completed filename to a server
+        // task. A fresh download with that name must not resume the old task.
+        if (_sessionOnlyHistory ||
+            (_engine is ReattachableDownloadEngine &&
+                session.history.isNotEmpty)) {
+          _removalRevision++;
+        }
       }
       setState(() => _sessionReady = true);
-      _pageController.addListener(_scheduleCheckpoint);
-      _pruneHistory();
-      _retentionTimer = Timer.periodic(
-        const Duration(hours: 1),
-        (_) => _pruneHistory(),
-      );
+      _pageController.tasks.addListener(_scheduleCheckpoint);
+      _pageController.history.addListener(_scheduleCheckpoint);
+      _refreshRetention();
+      if (_removalRevision != _savedRemovalRevision) {
+        unawaited(_checkpointQuietly());
+      }
       // Resume serially: reopening a large queue must not start hundreds of
       // independent connection pools at once. Explicitly paused tasks stay paused.
       final resumeIds = _pageController.value.downloadTasks.reversed
@@ -220,20 +235,49 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _checkpoint() {
+  bool get _sessionOnlyHistory =>
+      widget.settings.historyRetention == HistoryRetention.untilExit;
+
+  DownloadSession get _currentSession => DownloadSession(
+    tasks: _pageController.value.downloadTasks,
+    history: _pageController.value.history,
+    requests: Map.of(_retryRequests),
+  );
+
+  void _restoreDownloads(DownloadSession session) {
+    _retryRequests
+      ..clear()
+      ..addAll(session.requests);
+    _pageController.restoreDownloads(
+      tasks: session.tasks,
+      history: session.history,
+    );
+  }
+
+  Future<void> _checkpoint() async {
     _checkpointTimer?.cancel();
     _checkpointTimer = null;
     if (!_sessionReady) {
-      return Future.error(StateError('Download journal is not available'));
+      throw StateError('Download journal is not available');
     }
-    final vm = _pageController.value;
-    return _stateStore.save(
-      DownloadSession(
-        tasks: vm.downloadTasks,
-        history: vm.history,
-        requests: _retryRequests,
-      ).toJson(),
-    );
+    final session = _currentSession;
+    final revision = _removalRevision;
+    final replaceBackup = revision != _savedRemovalRevision;
+    final retired = _retiredCredentialIds.toList();
+    final engine = _engine;
+    final durable = _sessionOnlyHistory ? session.unfinishedOnly() : session;
+    await _stateStore.save(durable.toJson(), replaceBackup: replaceBackup);
+    if (replaceBackup && engine is ReattachableDownloadEngine) {
+      final pending = mounted ? _retryRequests.values : durable.requests.values;
+      await (engine as ReattachableDownloadEngine).retainRecoveryOutputs({
+        for (final request in pending) request.output,
+      });
+    }
+    for (final id in retired) {
+      await DownloadTaskRequest.deleteCredentials(id);
+      _retiredCredentialIds.remove(id);
+    }
+    if (revision > _savedRemovalRevision) _savedRemovalRevision = revision;
   }
 
   Future<void> _checkpointQuietly() async {
@@ -247,16 +291,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
-  void _pruneHistory() {
-    if (_pageController.pruneHistory(widget.settings.historyRetentionDays)) {
-      unawaited(_checkpointQuietly());
+  bool _refreshRetention() {
+    _retentionTimer?.cancel();
+    final maxAge = widget.settings.historyRetention.maxAge;
+    if (maxAge == null) return false;
+    final now = DateTime.now();
+    final result = _pageController.pruneHistory(maxAge, now: now);
+    if (result.pruned) _removalRevision++;
+    if (result.nextExpiry case final expiry?) {
+      // Keep the inclusive cutoff. Bound long browser timers and recheck clock changes.
+      final delay = expiry.difference(now) + const Duration(milliseconds: 1);
+      const day = Duration(days: 1);
+      _retentionTimer = Timer(delay < day ? delay : day, () {
+        if (_refreshRetention()) unawaited(_checkpointQuietly());
+      });
     }
+    return result.pruned;
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!_sessionReady) return;
-    if (state == AppLifecycleState.resumed) _pruneHistory();
+    if (state == AppLifecycleState.inactive) return;
+    if (state == AppLifecycleState.resumed &&
+        !_refreshRetention() &&
+        _sessionError == null) {
+      return;
+    }
+    if (state == AppLifecycleState.detached && _sessionOnlyHistory) {
+      _restoreDownloads(_currentSession.unfinishedOnly());
+    }
     unawaited(_checkpointQuietly());
   }
 
@@ -319,11 +383,27 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return cleaned.toLowerCase().endsWith('.mp4') ? cleaned : '$cleaned.mp4';
   }
 
+  void _updateSuggestedName(MediaCandidate candidate) {
+    // A name typed before or during inspection belongs to the user. Only
+    // replace our own suggestion when switching quality or re-inspecting.
+    if (_fileNameCtrl.text != _suggestedName &&
+        _fileNameCtrl.text.trim().isNotEmpty) {
+      return;
+    }
+    _suggestedName = _suggestFileName(candidate);
+    _fileNameCtrl.text = _suggestedName;
+  }
+
   String _suggestFileName(MediaCandidate candidate) {
     final raw = candidate.title.trim().isEmpty
         ? 'video'
         : candidate.title.trim();
     final sanitized = raw.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    if (candidate.extractor == 'direct') {
+      return _normalizeOutputName(
+        sanitized.replaceFirst(RegExp(r'\.m3u8$', caseSensitive: false), ''),
+      );
+    }
     final quality = candidate.qualityLabel.trim().replaceAll(
       RegExp(r'[\\/:*?"<>|]'),
       '_',
@@ -588,7 +668,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       // its own: a pick made on the previous one must not leak into it.
       setState(() => _subtitlePreference = const SubtitleAutoPreference());
       if (selectedCandidate != null) {
-        _fileNameCtrl.text = _suggestFileName(selectedCandidate);
+        _updateSuggestedName(selectedCandidate);
       }
       shouldAutoOpenAuthBrowser = _shouldAutoOpenAuthBrowser(
         skipAutoAuth: skipAutoAuth,
@@ -653,7 +733,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         return;
       }
       _pageController.selectCandidate(selection);
-      _fileNameCtrl.text = _suggestFileName(selection);
+      _updateSuggestedName(selection);
       vm = _pageController.value;
     }
 
@@ -767,7 +847,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _downloadSeries() async {
     final vm = _pageController.value;
     final collection = vm.inspection?.collection;
-    if (collection == null ||
+    if (!_sessionReady ||
+        _sessionError != null ||
+        collection == null ||
         vm.running ||
         vm.analyzing ||
         _seriesQueueActive) {
@@ -783,6 +865,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     final l = AppLocalizations.of(context);
     final confirmed = await showDialog<bool>(
+      animationStyle: SegmerisMotion.overlay(context),
       context: context,
       builder: (context) => AlertDialog(
         title: Text(l.text('download_series_title')),
@@ -988,6 +1071,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
       return source;
     } catch (error) {
+      if (!mounted) return null;
       _pageController.failDownloadTask(
         taskId,
         '$error',
@@ -1016,6 +1100,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
       if (mounted && accepted) {
         _pageController.setTaskControl(taskId, paused: !task.paused);
+        await _checkpointQuietly();
       }
     } catch (error) {
       if (mounted) {
@@ -1052,7 +1137,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       await _checkpoint();
       if (!mounted) return;
       var effective = request;
-      if (request.preferredTier != null) {
+      if (request.preferredTier != null &&
+          !(engine is ReattachableDownloadEngine &&
+              await (engine as ReattachableDownloadEngine).canReattach(
+                output: request.output,
+              ))) {
+        if (!mounted) return;
         final resolved = await _resolveQueuedSource(taskId, request, l);
         if (!mounted || resolved == null) return;
         effective = request.withResolvedSource(resolved);
@@ -1166,10 +1256,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           }
         } else {
           // Web: the file lives on the API server; surface its path.
-          finalPath = engine.lastResultPath ?? request.output;
+          finalPath =
+              (engine is ReattachableDownloadEngine
+                  ? (engine as ReattachableDownloadEngine).takeResultPath(
+                      request.output,
+                    )
+                  : engine.lastResultPath) ??
+              request.output;
         }
 
+        if (!mounted) return;
         _retryRequests.remove(taskId);
+        _retiredCredentialIds.add(taskId);
+        // Retire the resume handle and both copies of the active request
+        // before releasing credentials, even when history is kept forever.
+        _removalRevision++;
         _pageController.completeDownloadTask(
           id: taskId,
           finalPath: finalPath,
@@ -1177,9 +1278,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           sourcePage: request.sourcePage,
           completedStatus: l.text('completed'),
         );
-        // Publish history durably before removing the recoverable private copy.
-        await _checkpoint();
-        await DownloadTaskRequest.deleteCredentials(taskId);
+        _refreshRetention();
+        // Commit the final task state before releasing its private output copy.
+        try {
+          await _checkpoint();
+        } catch (error) {
+          // The output is complete. Keep it and retry the journal in finally.
+          if (mounted) setState(() => _sessionError = '$error');
+          return;
+        }
         if (SegmerisPlatform.isAndroid && engine.writesLocalFiles) {
           try {
             await localFileDelete(request.output);
@@ -1220,6 +1327,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     try {
       final l = AppLocalizations.of(context);
       final deleteFile = await showDialog<bool>(
+        animationStyle: SegmerisMotion.overlay(context),
         context: context,
         builder: (context) => AlertDialog(
           title: Text(l.text('delete_download_title')),
@@ -1263,17 +1371,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         }
       }
       if (!mounted) return;
-      final before = _pageController.value;
       _pageController.removeHistory(record.id);
-      try {
-        await _checkpoint();
-      } catch (_) {
-        _pageController.restoreDownloads(
-          tasks: before.downloadTasks,
-          history: before.history,
-        );
-        rethrow;
-      }
+      _removalRevision++;
+      await _checkpointQuietly();
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1298,27 +1398,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       await _deleteRecord(records.first);
       return;
     }
-    final before = _pageController.value;
-    final request = _retryRequests[id];
     if (!_pageController.removeDownloadTask(id)) return;
     _retryRequests.remove(id);
-    try {
-      await _checkpoint();
-      await DownloadTaskRequest.deleteCredentials(id);
-    } catch (error) {
-      if (request != null) _retryRequests[id] = request;
-      if (mounted) {
-        _pageController.restoreDownloads(
-          tasks: before.downloadTasks,
-          history: before.history,
-        );
-        setState(() => _sessionError = '$error');
-      }
-    }
+    _retiredCredentialIds.add(id);
+    _removalRevision++;
+    await _checkpointQuietly();
   }
 
   Future<void> _showSettingsSheet() async {
     await showModalBottomSheet<void>(
+      sheetAnimationStyle: SegmerisMotion.overlay(context),
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -1351,7 +1440,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
     // The sheet is where the session is edited by hand; storing it once it
     // closes keeps a hand-entered cookie as durable as a scanned one.
-    await _persistAuthContext();
+    if (mounted) await _persistAuthContext();
   }
 
   void _replaceSourceText(String source) {
@@ -1366,8 +1455,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _pageController,
+    return ListenableBuilder(
+      listenable: _pageController.primary,
       builder: (context, _) {
         final vm = _pageController.value;
         final l = AppLocalizations.of(context);
@@ -1419,8 +1508,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 identifier: 'segmeris.settings',
                 child: IconButton(
                   onPressed: _showSettingsSheet,
-                  icon: const Icon(Icons.tune_rounded),
-                  tooltip: l.text('appearance'),
+                  icon: const Icon(AppSymbols.tune),
+                  tooltip: l.text('settings'),
                 ),
               ),
             ],
@@ -1465,7 +1554,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                 offset: const Offset(0.06, 0),
                                 child: _buildSidePane(
                                   context,
-                                  vm: vm,
                                   scrollable: true,
                                   padding: const EdgeInsets.fromLTRB(
                                     0,
@@ -1501,11 +1589,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           const SizedBox(height: 12),
                           RevealMotion(
                             delay: const Duration(milliseconds: 120),
-                            child: _buildSidePane(
-                              context,
-                              vm: vm,
-                              scrollable: false,
-                            ),
+                            child: _buildSidePane(context, scrollable: false),
                           ),
                         ],
                       );
@@ -1577,7 +1661,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         analyzing: vm.analyzing,
         keepTemp: vm.keepTemp,
         chosenDir: vm.chosenDir,
-        onPickDir: _pickDir,
+        onPickDir: SegmerisPlatform.isWeb ? null : _pickDir,
         onResetDir: () => _pageController.setChosenDir(null),
         onAnalyze: _analyze,
         onDownload: _download,
@@ -1607,7 +1691,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             candidate,
             status: l.text('candidate_switched'),
           );
-          _fileNameCtrl.text = _suggestFileName(candidate);
+          _updateSuggestedName(candidate);
         },
         onSubtitlePreferenceChanged: (preference) {
           setState(() => _subtitlePreference = preference);
@@ -1638,7 +1722,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Widget _buildSidePane(
     BuildContext context, {
-    required HomePageViewModel vm,
     required bool scrollable,
     EdgeInsetsGeometry padding = EdgeInsets.zero,
   }) {
@@ -1653,16 +1736,23 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 )
               : const SizedBox.shrink(),
         ),
-      HomeDownloadTasksCard(
-        tasks: vm.downloadTasks,
-        onRetry: (taskId) => _retryDownloadTask(taskId),
-        onRemove: _removeTask,
-        onTogglePause: _engine is PausableDownloadEngine
-            ? _toggleDownloadPause
-            : null,
+      ValueListenableBuilder<List<HomeDownloadTask>>(
+        valueListenable: _pageController.tasks,
+        builder: (context, tasks, _) => HomeDownloadTasksCard(
+          tasks: tasks,
+          onRetry: _retryDownloadTask,
+          onRemove: _removeTask,
+          onTogglePause: _engine is PausableDownloadEngine
+              ? _toggleDownloadPause
+              : null,
+        ),
       ),
       const SizedBox(height: 12),
-      HomeHistoryCard(history: vm.history, onDelete: _deleteRecord),
+      ValueListenableBuilder<List<DownloadRecord>>(
+        valueListenable: _pageController.history,
+        builder: (context, history, _) =>
+            HomeHistoryCard(history: history, onDelete: _deleteRecord),
+      ),
     ];
 
     if (scrollable) {

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:segmeris/src/app/app_symbols.dart';
 import 'package:segmeris/src/app/app_localizations.dart';
 import 'package:segmeris/src/app/app_settings.dart';
 import 'package:segmeris/src/app/app_theme.dart';
@@ -41,7 +42,7 @@ Widget _buildApp() {
 
 /// Open the settings sheet, which is where the authorization context lives.
 Future<void> _openSettings(WidgetTester tester) async {
-  await tester.tap(find.widgetWithIcon(IconButton, Icons.tune_rounded));
+  await tester.tap(find.widgetWithIcon(IconButton, AppSymbols.tune));
   await tester.pumpAndSettle();
   expect(find.byType(HomeSettingsSheet), findsOneWidget);
 }

@@ -82,6 +82,24 @@ void main() {
     });
 
     test(
+      'backup replacement removes old records from both browser keys',
+      () async {
+        await store.save({'completed': 'old movie'});
+        await store.save({'completed': 'new movie'});
+        final pending = {'paused': 'unfinished'};
+        await store.save(pending, replaceBackup: true);
+        for (final index in [0, 1]) {
+          expect(
+            preferences.getString(store.slotKey(index)),
+            isNot(contains('movie')),
+          );
+        }
+        await preferences.setString(store.slotKey(0), 'truncated');
+        expect(await SharedPreferencesDownloadStateStore().load(), pending);
+      },
+    );
+
+    test(
       'all corrupt keys reject load and save without removing data',
       () async {
         await preferences.setString(store.slotKey(0), 'broken zero');

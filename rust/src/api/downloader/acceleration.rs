@@ -1,17 +1,23 @@
 use super::run_ffmpeg;
 use anyhow::{Result, bail};
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{Duration, Instant, SystemTime},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum AccelType {
     Nvidia,
     Amd,
     IntelQuickSync,
-    LinuxVaapi,
+    WindowsMediaFoundation,
+    LinuxVaapi(u32),
     LinuxV4l2M2m,
     RockchipMpp,
     AppleVideoToolbox,
     Cpu,
+    VideoCopy,
 }
 
 impl AccelType {
@@ -20,11 +26,13 @@ impl AccelType {
             Self::Nvidia => "NVIDIA NVENC",
             Self::Amd => "AMD AMF",
             Self::IntelQuickSync => "Intel Quick Sync",
-            Self::LinuxVaapi => "Linux VAAPI",
+            Self::WindowsMediaFoundation => "Windows Media Foundation",
+            Self::LinuxVaapi(_) => "Linux VAAPI",
             Self::LinuxV4l2M2m => "Linux V4L2 M2M",
             Self::RockchipMpp => "Rockchip MPP",
             Self::AppleVideoToolbox => "Apple VideoToolbox",
             Self::Cpu => "CPU libx264",
+            Self::VideoCopy => "FFmpeg video stream copy",
         }
     }
 
@@ -33,16 +41,104 @@ impl AccelType {
             Self::Nvidia => "h264_nvenc",
             Self::Amd => "h264_amf",
             Self::IntelQuickSync => "h264_qsv",
-            Self::LinuxVaapi => "h264_vaapi",
+            Self::WindowsMediaFoundation => "h264_mf",
+            Self::LinuxVaapi(_) => "h264_vaapi",
             Self::LinuxV4l2M2m => "h264_v4l2m2m",
             Self::RockchipMpp => "h264_rkmpp",
             Self::AppleVideoToolbox => "h264_videotoolbox",
             Self::Cpu => "libx264",
+            Self::VideoCopy => "copy",
         }
     }
 }
 
-pub(super) fn detect_acceleration(ffmpeg_path: &Path) -> Result<AccelType> {
+#[derive(PartialEq)]
+struct Executable {
+    path: PathBuf,
+    modified: SystemTime,
+    len: u64,
+}
+
+impl Executable {
+    fn identify(path: &Path) -> Option<Self> {
+        // A bare PATH lookup may select a different binary on the next run.
+        if !path.is_absolute() {
+            return None;
+        }
+        let metadata = path.metadata().ok()?;
+        Some(Self {
+            path: path.to_owned(),
+            modified: metadata.modified().ok()?,
+            len: metadata.len(),
+        })
+    }
+}
+
+struct ProbeResult {
+    executable: Executable,
+    encoder: AccelType,
+    checked: Instant,
+}
+
+// Only one process-wide FFmpeg is configured. Serialize cold probes to avoid
+// opening multiple temporary hardware sessions when a batch starts together.
+static PROBE: Mutex<Option<ProbeResult>> = Mutex::new(None);
+
+pub(super) fn invalidate_probe(failed: AccelType) {
+    let mut entry = PROBE.lock().unwrap_or_else(|error| error.into_inner());
+    if entry.as_ref().is_some_and(|hit| hit.encoder == failed) {
+        *entry = None;
+    }
+}
+
+pub(super) fn video_encoder(ffmpeg_path: &Path, video_bitrate: u32) -> Result<AccelType> {
+    if video_bitrate == 0 {
+        return Ok(AccelType::VideoCopy);
+    }
+    let Some(executable) = Executable::identify(ffmpeg_path) else {
+        return detect_acceleration(ffmpeg_path);
+    };
+    let mut entry = PROBE.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some(hit) = entry.as_ref()
+        && hit.executable == executable
+        && hit.checked.elapsed()
+            < Duration::from_secs(if hit.encoder == AccelType::Cpu {
+                30
+            } else {
+                300
+            })
+    {
+        return Ok(hit.encoder);
+    }
+    let encoder = detect_acceleration(ffmpeg_path)?;
+    *entry = Some(ProbeResult {
+        executable,
+        encoder,
+        checked: Instant::now(),
+    });
+    Ok(encoder)
+}
+
+#[cfg(target_os = "linux")]
+fn render_nodes() -> Vec<u32> {
+    let mut nodes = std::fs::read_dir("/dev/dri")
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            item.ok()?
+                .file_name()
+                .to_str()?
+                .strip_prefix("renderD")?
+                .parse()
+                .ok()
+        })
+        .collect::<Vec<u32>>();
+    nodes.sort_unstable();
+    nodes.truncate(8);
+    nodes
+}
+
+fn detect_acceleration(ffmpeg_path: &Path) -> Result<AccelType> {
     let output = run_ffmpeg(
         ffmpeg_path,
         &["-hide_banner".to_string(), "-encoders".to_string()],
@@ -57,25 +153,21 @@ pub(super) fn detect_acceleration(ffmpeg_path: &Path) -> Result<AccelType> {
         AccelType::Nvidia,
         AccelType::Amd,
         AccelType::IntelQuickSync,
-        #[cfg(target_os = "linux")]
-        AccelType::LinuxVaapi,
-        #[cfg(target_os = "linux")]
-        AccelType::LinuxV4l2M2m,
-        #[cfg(target_os = "linux")]
-        AccelType::RockchipMpp,
+        #[cfg(target_os = "windows")]
+        AccelType::WindowsMediaFoundation,
         #[cfg(target_os = "macos")]
         AccelType::AppleVideoToolbox,
-    ];
-    for candidate in candidates {
+    ]
+    .into_iter();
+    #[cfg(target_os = "linux")]
+    let candidates = candidates
+        .chain(render_nodes().into_iter().map(AccelType::LinuxVaapi))
+        .chain([AccelType::LinuxV4l2M2m, AccelType::RockchipMpp]);
+    for candidate in candidates.chain([AccelType::Cpu]) {
         if lists_encoder(&list, candidate.encoder()) && probe_ffmpeg_encoder(ffmpeg_path, candidate)
         {
             return Ok(candidate);
         }
-    }
-    if lists_encoder(&list, AccelType::Cpu.encoder())
-        && probe_ffmpeg_encoder(ffmpeg_path, AccelType::Cpu)
-    {
-        return Ok(AccelType::Cpu);
     }
     bail!("FFmpeg is installed but no usable H.264 encoder passed the runtime probe")
 }
@@ -125,9 +217,15 @@ pub(super) fn push_accel_encode_args(args: &mut Vec<String>, accel: AccelType) {
             "vbr".to_string(),
         ]),
         AccelType::Cpu => args.extend(["-preset".to_string(), "medium".to_string()]),
-        AccelType::LinuxVaapi => args.extend([
+        AccelType::WindowsMediaFoundation => args.extend([
+            "-hw_encoding".to_string(),
+            "1".to_string(),
+            "-vf".to_string(),
+            "format=nv12".to_string(),
+        ]),
+        AccelType::LinuxVaapi(node) => args.extend([
             "-vaapi_device".to_string(),
-            "/dev/dri/renderD128".to_string(),
+            format!("/dev/dri/renderD{node}"),
             "-vf".to_string(),
             "format=nv12,hwupload".to_string(),
         ]),
@@ -136,7 +234,7 @@ pub(super) fn push_accel_encode_args(args: &mut Vec<String>, accel: AccelType) {
             args.extend(["-vf".to_string(), "format=nv12".to_string()])
         }
         AccelType::AppleVideoToolbox => args.extend(["-allow_sw".to_string(), "0".to_string()]),
-        AccelType::Amd => {}
+        AccelType::Amd | AccelType::VideoCopy => {}
     }
 }
 
@@ -159,7 +257,8 @@ mod tests {
             AccelType::Nvidia,
             AccelType::Amd,
             AccelType::IntelQuickSync,
-            AccelType::LinuxVaapi,
+            AccelType::WindowsMediaFoundation,
+            AccelType::LinuxVaapi(129),
             AccelType::LinuxV4l2M2m,
             AccelType::RockchipMpp,
             AccelType::AppleVideoToolbox,
@@ -181,5 +280,20 @@ mod tests {
         }
         let args = probe_arguments(AccelType::AppleVideoToolbox);
         assert!(args.windows(2).any(|pair| pair == ["-allow_sw", "0"]));
+        let args = probe_arguments(AccelType::WindowsMediaFoundation);
+        assert!(args.windows(2).any(|pair| pair == ["-hw_encoding", "1"]));
+        assert!(
+            probe_arguments(AccelType::LinuxVaapi(129)).contains(&"/dev/dri/renderD129".into())
+        );
+    }
+
+    #[test]
+    fn stream_copy_does_not_require_any_h264_encoder() {
+        assert_eq!(
+            video_encoder(Path::new("/missing/ffmpeg"), 0)
+                .unwrap()
+                .encoder(),
+            "copy"
+        );
     }
 }

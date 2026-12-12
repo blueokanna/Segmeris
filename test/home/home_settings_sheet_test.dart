@@ -114,17 +114,22 @@ void main() {
     expect(text.fontFamily, 'Google Sans Flex');
     expect(text.fontFamilyFallback, ['HarmonyOS Sans SC']);
 
-    final retention = tester.widget<DropdownMenu<int>>(
+    final retention = tester.widget<DropdownMenu<HistoryRetention>>(
       find.byKey(const ValueKey('settings-history-retention')),
     );
     expect(retention.enabled, isTrue);
     expect(
       retention.dropdownMenuEntries.map((item) => item.value),
-      AppSettings.allowedHistoryRetentionDays,
+      HistoryRetention.values,
     );
-    retention.onSelected!(365);
+    retention.onSelected!(HistoryRetention.untilExit);
     await tester.pumpAndSettle();
-    expect(current.historyRetentionDays, 365);
+    expect(current.historyRetention, HistoryRetention.untilExit);
+    expect(find.text('Clear all on exit'), findsWidgets);
+    expect(find.textContaining('until this session ends'), findsOneWidget);
+    retention.onSelected!(HistoryRetention.oneYear);
+    await tester.pumpAndSettle();
+    expect(current.historyRetention, HistoryRetention.oneYear);
     expect(
       find.text(
         AppLocalizations.of(tester.element(find.byType(HomeSettingsSheet)))

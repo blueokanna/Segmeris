@@ -32,6 +32,7 @@ env:
   FLUTTER_VERSION: '3.50.0'
   PUB_HOSTED_URL: https://pub.dev
   FLUTTER_STORAGE_BASE_URL: https://storage.googleapis.com
+  SEGMERIS_RELEASE_EVENTS: ${{ vars.SEGMERIS_RELEASE_EVENTS }}
 
 jobs:
   prepare:
@@ -78,6 +79,7 @@ jobs:
           python3 scripts/check_versions.py
           python3 scripts/check_app_identity.py
           python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+          node --test scripts/tests/release_events_test.mjs
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable installer
         with:
           toolchain: stable
@@ -108,6 +110,12 @@ jobs:
         run: |
           flutter analyze --no-pub
           flutter test --no-pub
+      - name: Verify browser storage and download recovery
+        run: >-
+          flutter test --no-pub --platform chrome
+          test/app/download_state_store_web_test.dart
+          test/app/api_download_engine_test.dart
+          test/home/home_download_restore_test.dart
 
   security-scan:
     name: Scan release dependencies and repository
@@ -170,7 +178,7 @@ jobs:
       - name: Resolve locked packages and build all supported ABIs
         run: |
           flutter pub get --enforce-lockfile
-          flutter build apk --release --no-pub --split-per-abi --target-platform=android-arm,android-arm64,android-x64
+          flutter build apk --release --no-pub --split-per-abi --target-platform=android-arm,android-arm64,android-x64 --dart-define="SEGMERIS_RELEASE_EVENTS=$SEGMERIS_RELEASE_EVENTS"
       - name: Verify certificate, versions, FFI and 16 KiB alignment
         env:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -234,6 +242,8 @@ jobs:
           install: >-
             make nasm diffutils gnupg
             mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-amf-headers
+            mingw-w64-ucrt-x86_64-libvpl
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-python
       - name: Build and exercise FFmpeg and ffprobe from pinned source
@@ -284,7 +294,7 @@ jobs:
       - name: Install native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev libjsoncpp-dev build-essential nasm gnupg
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev libjsoncpp-dev build-essential nasm gnupg libva-dev libdrm-dev libmfx-dev
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -295,7 +305,7 @@ jobs:
       - name: Build release runtime
         run: |
           flutter pub get --enforce-lockfile
-          flutter build linux --release --no-pub
+          flutter build linux --release --no-pub --dart-define="SEGMERIS_RELEASE_EVENTS=$SEGMERIS_RELEASE_EVENTS"
       - name: Verify the packaged Rust library through Flutter FFI
         run: flutter test --no-pub test/native_runtime_test.dart --dart-define=SEGMERIS_NATIVE_LIBRARY=build/linux/x64/release/bundle/lib/librust_lib_segmeris.so
       - name: Build and exercise FFmpeg and ffprobe from pinned source
@@ -344,7 +354,7 @@ jobs:
       - name: Build release application
         run: |
           flutter pub get --enforce-lockfile
-          flutter build macos --release --no-pub
+          flutter build macos --release --no-pub --dart-define="SEGMERIS_RELEASE_EVENTS=$SEGMERIS_RELEASE_EVENTS"
       - name: Verify and package the correct Mach-O architecture
         env:
           MACHO_ARCH: ${{ matrix.macho_arch }}
@@ -376,9 +386,9 @@ jobs:
         run: |
           flutter pub get --enforce-lockfile
           mkdir -p dist/web
-          flutter build web --release --no-pub
+          flutter build web --release --no-pub --dart-define="SEGMERIS_RELEASE_EVENTS=$SEGMERIS_RELEASE_EVENTS"
           python3 -c "import shutil; shutil.make_archive('dist/web/Segmeris-web-js', 'zip', 'build/web')"
-          flutter build web --release --wasm --no-pub
+          flutter build web --release --wasm --no-pub --dart-define="SEGMERIS_RELEASE_EVENTS=$SEGMERIS_RELEASE_EVENTS"
           python3 -c "import shutil; shutil.make_archive('dist/web/Segmeris-web-wasm', 'zip', 'build/web')"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -414,7 +424,7 @@ jobs:
       - name: Build application without inventing a signing identity
         run: |
           flutter pub get --enforce-lockfile
-          flutter build ios --release --no-pub --no-codesign
+          flutter build ios --release --no-pub --no-codesign --dart-define="SEGMERIS_RELEASE_EVENTS=$SEGMERIS_RELEASE_EVENTS"
       - name: Verify and package Payload IPA
         run: python3 scripts/release_apple.py ios --arch arm64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

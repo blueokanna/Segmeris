@@ -9,7 +9,7 @@ use crate::hls::{
 use crate::media_probe::*;
 use crate::net::SyncHttpClient;
 mod acceleration;
-use acceleration::{AccelType, detect_acceleration, push_accel_encode_args};
+use acceleration::{AccelType, invalidate_probe, push_accel_encode_args, video_encoder};
 mod hls;
 mod transfer;
 use transfer::*;
@@ -2607,7 +2607,7 @@ pub(crate) fn run_hls_pipeline(
 
     emit_progress(reporter, "Selecting transcoder backend...", 0.025);
 
-    let backend = select_transcoder_backend()?;
+    let backend = select_transcoder_backend(video_bitrate)?;
     let requires_reencode = video_bitrate > 0 || audio_bitrate > 0;
     match backend {
         TranscoderKind::Ffmpeg(accel) if requires_reencode => {
@@ -3415,7 +3415,7 @@ fn transcode_input_to_output(
         video_bitrate,
         audio_bitrate,
         &MultiProgress::new(),
-        select_transcoder_backend()?,
+        select_transcoder_backend(video_bitrate)?,
         reporter,
         expected_duration,
     )
@@ -5009,11 +5009,7 @@ fn merge_media_streams(
     let video_concat = concat_list_for_input(video_path);
     let audio_concat = concat_list_for_input(audio_path);
 
-    let mut selected_accel = if requires_reencode {
-        detect_acceleration(&ffmpeg_path)?
-    } else {
-        AccelType::Cpu
-    };
+    let mut selected_accel = video_encoder(&ffmpeg_path, video_bitrate)?;
     if requires_reencode {
         emit_progress(
             &reporter,
@@ -5043,7 +5039,8 @@ fn merge_media_streams(
         &ffmpeg_path,
     )?;
 
-    if !output.status.success() && requires_reencode && selected_accel != AccelType::Cpu {
+    if !output.status.success() && video_bitrate > 0 && selected_accel != AccelType::Cpu {
+        invalidate_probe(selected_accel);
         warn!(
             "{} merge encode failed, retrying with CPU libx264: {}",
             selected_accel.label(),
@@ -5176,7 +5173,7 @@ fn run_ffmpeg_merge(
     args.push(output_path.to_string());
 
     let input_duration = probe_media_duration(video_path, ffmpeg_path);
-    let hardware = requires_reencode && accel != AccelType::Cpu;
+    let hardware = video_bitrate > 0 && accel != AccelType::Cpu;
     let timeout = ffmpeg_transcode_timeout(input_duration, hardware);
     run_ffmpeg(ffmpeg_path, &args, timeout)
 }
@@ -5513,7 +5510,7 @@ fn check_ffmpeg() -> bool {
     resolve_ffmpeg_path().is_some()
 }
 
-fn select_transcoder_backend() -> Result<TranscoderKind> {
+fn select_transcoder_backend(video_bitrate: u32) -> Result<TranscoderKind> {
     #[cfg(target_os = "android")]
     if ANDROID_HW_TRANSCODER.get().is_some() {
         return Ok(TranscoderKind::AndroidHardware);
@@ -5526,7 +5523,7 @@ fn select_transcoder_backend() -> Result<TranscoderKind> {
     }
 
     if let Some(ffmpeg_path) = resolve_ffmpeg_path() {
-        let accel = detect_acceleration(&ffmpeg_path)?;
+        let accel = video_encoder(&ffmpeg_path, video_bitrate)?;
         return Ok(TranscoderKind::Ffmpeg(accel));
     }
 
@@ -5747,7 +5744,8 @@ fn convert_to_mp4(
                 &ffmpeg_path,
             )?;
 
-            if !output.status.success() && selected_accel != AccelType::Cpu && requires_reencode {
+            if !output.status.success() && selected_accel != AccelType::Cpu && video_bitrate > 0 {
+                invalidate_probe(selected_accel);
                 warn!(
                     "{} failed, retrying with CPU libx264: {}",
                     selected_accel.label(),

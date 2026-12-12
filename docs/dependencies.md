@@ -1,8 +1,10 @@
 # 依赖版本核验
 
-核验日期为 2026-11-19。版本来自 pub.dev 与 crates.io 的官方 API，再由 Pub、Cargo 在实际 SDK 与上游约束下解析。这里的“最新”指已发布、未撤回的稳定版本；不把预发布版本、被撤回版本或强制覆盖约束的结果当作可交付升级。
+2026-12-12 将 Flutter Material 组件库 `material_ui` 升级至 1.13.0。应用更新模块直接引用锁文件中的 `crypto` 3.0.8 和 `web` 1.1.2，分别用于校验安装包和刷新已部署的 Web 应用。
 
-本次逐项对照了三个 Cargo 清单与三个 Pub 清单。按注册表和包名去重后，50 项第三方直接依赖均与各自注册表的最新稳定版一致。应用、Rust 桥接包、核心库和 fuzz 包的项目版本统一为 `1.1.0`。
+应用、Rust 桥接包、核心库和 fuzz 包的项目版本统一为 `1.1.1`。图标使用 Google [Material Symbols Rounded](https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/variablefont) 的 53 个字形，保留填充、字重、级别和光学尺寸四个可变轴。使用 `fonttools==4.69.1` 运行 `python scripts/build_symbols.py` 可根据应用引用重新生成字体子集、许可文件与 Dart 常量。应用构建直接使用仓库内的字体文件。
+
+2026-11-19 的全量核验覆盖三个 Cargo 清单和三个 Pub 清单，按注册表和包名去重后共 50 项第三方直接依赖。下文工具链与安全公告记录对应当日环境。
 
 ## 工具链与锁文件
 
@@ -15,12 +17,14 @@
 
 ## 应用直接依赖
 
-每一项均查询 `https://pub.dev/api/packages/<name>` 的 `latest` 元数据。Flutter SDK 自带的 `flutter`、`flutter_localizations`、`flutter_test` 随 SDK 固定。
+应用依赖版本以 `pubspec.lock` 为准。Flutter SDK 自带的 `flutter`、`flutter_localizations`、`flutter_test` 随 SDK 固定。
 
 | 包 | 本次版本 | 官方来源 |
 | --- | --- | --- |
 | flutter_rust_bridge | 2.13.0 | [pub.dev](https://pub.dev/packages/flutter_rust_bridge) |
-| material_ui | 1.11.1 | [pub.dev](https://pub.dev/packages/material_ui) |
+| material_ui | 1.13.0 | [pub.dev](https://pub.dev/packages/material_ui) |
+| crypto | 3.0.8 | [pub.dev](https://pub.dev/packages/crypto) |
+| web | 1.1.2 | [pub.dev](https://pub.dev/packages/web) |
 | dynamic_color | 2.1.0 | [pub.dev](https://pub.dev/packages/dynamic_color) |
 | file_picker | 13.4.0 | [pub.dev](https://pub.dev/packages/file_picker) |
 | flutter_inappwebview | 6.1.5 | [pub.dev](https://pub.dev/packages/flutter_inappwebview) |
@@ -87,7 +91,7 @@ Cargo 的同一版本线仍保留 `generic-array` 0.14.7，虽然 0.14.9 已发�
 
 - 主工作区在线 `cargo update` 成功，报告已经选择 Rust 1.89 约束下可解析的最高版本；`cargo update --locked --verbose` 再次确认无锁文件变更，并指出上述 `generic-array` 约束。
 - fuzz 在线 `cargo update` 成功，更新 `cc` 至 1.11.2，并锁定当前本地包版本。
-- `cargo metadata --locked --no-deps` 确认三个项目 crate 均为 edition 2024、版本 1.1.0。
+- `cargo metadata --locked --no-deps` 确认三个项目 crate 均为 edition 2024、版本 1.1.1。
 - 应用、Flutter Rust 插件、Cargokit 均已成功执行 `pub upgrade`。插件的一次 registry socket 错误经重试成功，未降低版本或替换来源。
 - Flutter Rust 插件分析通过，无问题；Cargokit 分析没有 error/warning，存在 19 条原有文件头文档注释 lint 信息。升级后的 Cargokit 命令入口已实际编译运行 `--help`，所有子命令正常注册。
 - Cargokit `dart pub outdated --json` 返回空列表；应用只剩上表的五个受约束项。

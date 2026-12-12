@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:segmeris/src/app/app_symbols.dart';
 import 'package:segmeris/src/app/app_localizations.dart';
+import 'package:segmeris/src/home/home_page_controller.dart';
 import 'package:segmeris/src/home/home_widgets.dart';
 
 class HomeHistoryCard extends StatefulWidget {
@@ -27,8 +29,11 @@ class _HomeHistoryCardState extends State<HomeHistoryCard> {
     final records = widget.history.skip(page * _pageSize).take(_pageSize);
     return SectionCard(
       title: l.text('history'),
-      subtitle: '${widget.history.length}',
-      icon: Icons.history_rounded,
+      trailing: widget.history.isEmpty
+          ? null
+          : Text('${widget.history.length}', style: theme.textTheme.labelLarge),
+      icon: AppSymbols.history,
+      iconShape: MaterialShapes.arch,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -44,17 +49,20 @@ class _HomeHistoryCardState extends State<HomeHistoryCard> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                subtitle: Text(
-                  '${MaterialLocalizations.of(context).formatMediumDate(record.time)}\n${record.path}',
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
+                subtitle: Tooltip(
+                  message: record.path,
+                  child: Text(
+                    '${MaterialLocalizations.of(context).formatMediumDate(record.time)}\n${compactOutputPath(record.path)}',
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
                 trailing: widget.onDelete == null
                     ? null
                     : IconButton(
                         tooltip: l.text('delete_download_title'),
                         onPressed: () => widget.onDelete!(record),
-                        icon: const Icon(Icons.delete_outline_rounded),
+                        icon: const Icon(AppSymbols.delete),
                       ),
               ),
             ),
@@ -67,7 +75,7 @@ class _HomeHistoryCardState extends State<HomeHistoryCard> {
                   onPressed: page == 0
                       ? null
                       : () => setState(() => _page = page - 1),
-                  icon: const Icon(Icons.chevron_left_rounded),
+                  icon: const Icon(AppSymbols.chevronLeft),
                 ),
                 Text(
                   '${page + 1} / $pageCount',
@@ -78,7 +86,7 @@ class _HomeHistoryCardState extends State<HomeHistoryCard> {
                   onPressed: page + 1 >= pageCount
                       ? null
                       : () => setState(() => _page = page + 1),
-                  icon: const Icon(Icons.chevron_right_rounded),
+                  icon: const Icon(AppSymbols.chevronRight),
                 ),
               ],
             ),

@@ -12,7 +12,7 @@ try {
         & flutter pub get --enforce-lockfile
         if ($LASTEXITCODE -ne 0) { throw 'Flutter dependency resolution failed.' }
     }
-    & flutter build windows --release --no-pub
+    & flutter build windows --release --no-pub "--dart-define=SEGMERIS_RELEASE_EVENTS=$env:SEGMERIS_RELEASE_EVENTS"
     if ($LASTEXITCODE -ne 0) { throw 'Windows release build failed.' }
 } finally {
     Pop-Location

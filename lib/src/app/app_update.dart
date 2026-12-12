@@ -11,15 +11,20 @@ import 'package:url_launcher/url_launcher.dart';
 import 'app_update_platform_stub.dart'
     if (dart.library.io) 'app_update_platform_io.dart'
     as host;
+import 'update_delivery.dart';
+import 'update_events.dart';
 
-/// Public releases only. No token, custom server, redirect or executable code.
+export 'update_delivery.dart';
+
+/// Public release metadata. Asset transfer uses a separate, credential-free client.
 const appUpdateRepository = 'blueokanna/Segmeris';
 final appUpdateApi = Uri.https(
   'api.github.com',
   '/repos/$appUpdateRepository/releases',
   {'per_page': '100'},
 );
-const appUpdateInterval = Duration(hours: 24);
+const appUpdateInterval = Duration(minutes: 2);
+const _maxRateLimitDelay = Duration(days: 1);
 
 @immutable
 class AppVersion implements Comparable<AppVersion> {
@@ -56,6 +61,8 @@ class AppVersion implements Comparable<AppVersion> {
   }
 
   String get core => '$major.$minor.$patch';
+  String get label =>
+      '$core${pre.isEmpty ? '' : '-${pre.join('.')}'}${build == null ? '' : '+$build'}';
 
   /// SemVer precedence ignores build metadata. Numeric package build numbers
   /// are compared separately, only for the same release version.
@@ -149,10 +156,12 @@ class AppUpdateAsset {
     required this.name,
     required this.url,
     required this.size,
+    this.digest,
   });
   final String name;
   final Uri url;
   final int size;
+  final String? digest;
 }
 
 @immutable
@@ -243,13 +252,18 @@ class AppUpdateRelease {
             !isOfficialUpdateUrl(url, tag: tag, assetName: name) ||
             item['size'] is! int ||
             (item['size'] as int) <= 0 ||
-            item['state'] != 'uploaded') {
+            item['state'] != 'uploaded' ||
+            (item['digest'] != null &&
+                (item['digest'] is! String ||
+                    !RegExp(r'^sha256:[a-f0-9]{64}$')
+                        .hasMatch(item['digest'] as String)))) {
           continue;
         }
         selected = AppUpdateAsset(
           name: name,
           url: url,
           size: item['size'] as int,
+          digest: item['digest'] as String?,
         );
         break;
       }
@@ -329,6 +343,7 @@ class AppUpdateService {
   DateTime? _retryAt;
   bool _disposed = false;
   DateTime? get retryAt => _retryAt;
+  DateTime get now => _clock().toUtc();
   static const _storageTimeout = Duration(seconds: 2);
 
   Future<AppUpdateCheck> check({bool manual = false}) {
@@ -351,7 +366,7 @@ class AppUpdateService {
         final retry = DateTime.tryParse(cached['retry_at'] as String? ?? '');
         if (retry != null &&
             retry.isAfter(now) &&
-            retry.difference(now) <= appUpdateInterval) {
+            retry.difference(now) <= _maxRateLimitDelay) {
           _retryAt = retry;
         }
         final checked = DateTime.tryParse(
@@ -380,6 +395,7 @@ class AppUpdateService {
         retryAt: _retryAt,
       );
     }
+    _retryAt = null;
     final abort = Completer<void>();
     _abort = abort;
     try {
@@ -517,6 +533,7 @@ class AppUpdateService {
                       'browser_download_url',
                       'size',
                       'state',
+                      'digest',
                     ])
                       key: asset[key],
                   },
@@ -541,7 +558,7 @@ class AppUpdateService {
     var valid = false;
     for (final candidate in candidates) {
       if (candidate.isAfter(now) &&
-          candidate.difference(now) <= appUpdateInterval) {
+          candidate.difference(now) <= _maxRateLimitDelay) {
         valid = true;
         if (candidate.isAfter(deadline)) deadline = candidate;
       }
@@ -617,15 +634,38 @@ class AppUpdateService {
   }
 }
 
-/// The host owns this notifier and disposes it with its app state.
-/// Checking never downloads or installs; [openRelease] is a user action only.
+/// The host owns this notifier. Only a user action starts a transfer.
 class AppUpdateController extends ChangeNotifier {
-  AppUpdateController(this.service, {Future<bool> Function(Uri)? opener})
-    : _opener =
-          opener ??
-          ((uri) => launchUrl(uri, mode: LaunchMode.externalApplication));
+  AppUpdateController(
+    this.service, {
+    Future<bool> Function(Uri)? opener,
+    UpdateInstaller? installer,
+    this._events,
+  }) : _installer = installer ?? host.installUpdate,
+       _opener =
+           opener ??
+           ((uri) => launchUrl(uri, mode: LaunchMode.externalApplication));
   final AppUpdateService service;
   final Future<bool> Function(Uri) _opener;
+  final UpdateInstaller _installer;
+  final UpdateEvents? _events;
+  static const _signalInterval = Duration(seconds: 15);
+  bool _releasePending = false;
+  DateTime? _lastSignalCheck;
+  Timer? _timer;
+  bool _watching = false;
+  int _failures = 0;
+  Completer<void>? _cancel;
+  double progress = 0;
+  bool get installing => _cancel != null;
+  UpdateDelivery? delivery;
+  bool verificationFailed = false;
+  bool installFailed = false;
+  bool get isWeb => service.target.platform == 'web';
+  bool get canInstall => release != null && (isWeb || release!.asset != null);
+  bool get opensInstaller =>
+      service.target.platform == 'android' ||
+      (release?.asset?.name.endsWith('-windows-x64-setup.exe') ?? false);
   bool checking = false;
   bool opening = false;
   bool dismissed = false;
@@ -646,28 +686,89 @@ class AppUpdateController extends ChangeNotifier {
     if (version == null) {
       throw const AppUpdateException('Installed app version is invalid.');
     }
+    unawaited(host.cleanOldUpdates());
     return AppUpdateController(
       AppUpdateService(
         currentVersion: version,
         target: AppUpdateTarget.current(),
         store: const PreferencesAppUpdateStore(),
       ),
+      events: UpdateEvents.configured(),
+    );
+  }
+
+  void watch(bool foreground) {
+    if (_disposed || foreground == _watching) return;
+    _watching = foreground;
+    _timer?.cancel();
+    if (!foreground) {
+      _events?.stop();
+      return;
+    }
+    _events?.start(() {
+      if (!_watching || _disposed) return;
+      _releasePending = true;
+      if (_signalDelay(service.now) > Duration.zero) {
+        _schedule();
+      } else {
+        unawaited(check());
+      }
+    });
+    unawaited(check());
+  }
+
+  // Coalesce a burst into a trailing check so the last publication is seen.
+  Duration _signalDelay(DateTime now) {
+    final last = _lastSignalCheck;
+    if (last == null || now.isBefore(last)) return Duration.zero;
+    return last.add(_signalInterval).difference(now);
+  }
+
+  void _schedule() {
+    _timer?.cancel();
+    if (_disposed || !_watching || installing || checking) return;
+    final now = service.now;
+    final retry = service.retryAt;
+    final last = result?.checkedAt;
+    var delay = appUpdateInterval;
+    if (retry != null && retry.isAfter(now)) {
+      delay = retry.difference(now);
+    } else if (_releasePending) {
+      delay = _signalDelay(now);
+    } else if (_failures > 0) {
+      delay = Duration(seconds: 30 << (_failures - 1).clamp(0, 5));
+    } else if (last != null && !last.isAfter(now)) {
+      delay = last.add(appUpdateInterval).difference(now);
+    }
+    _timer = Timer(
+      delay < const Duration(seconds: 1) ? const Duration(seconds: 1) : delay,
+      () => unawaited(check()),
     );
   }
 
   Future<void> check({bool manual = false}) async {
-    if (_disposed || checking) return;
+    if (_disposed || checking || installing) return;
+    _timer?.cancel();
     checking = true;
     error = null;
     if (manual) dismissed = false;
     notifyListeners();
     try {
-      final next = await service.check(manual: manual);
+      final refresh = manual || _releasePending;
+      if (_releasePending) _lastSignalCheck = service.now;
+      _releasePending = false;
+      final next = await service.check(manual: refresh);
       if (_disposed) return;
-      if (next.release?.tag != release?.tag) dismissed = false;
+      _failures = 0;
+      if (next.release?.version.label != release?.version.label ||
+          next.release?.asset?.digest != release?.asset?.digest) {
+        dismissed = false;
+        _resetTransfer();
+      }
       result = next;
     } catch (e) {
       if (!_disposed) {
+        _failures++;
         error = e is AppUpdateException
             ? e.message
             : 'Could not check for updates. Please retry.';
@@ -675,6 +776,7 @@ class AppUpdateController extends ChangeNotifier {
     } finally {
       if (!_disposed) {
         checking = false;
+        _schedule();
         notifyListeners();
       }
     }
@@ -687,12 +789,92 @@ class AppUpdateController extends ChangeNotifier {
     }
   }
 
-  Future<bool> openRelease({bool downloadAsset = false}) async {
+  void _resetTransfer() {
+    progress = 0;
+    verificationFailed = false;
+    installFailed = false;
+    delivery = null;
+  }
+
+  void cancelUpdate() {
+    final cancel = _cancel;
+    if (cancel != null && !cancel.isCompleted) cancel.complete();
+  }
+
+  Future<void> install() async {
+    final available = release;
+    if (_disposed ||
+        installing ||
+        checking ||
+        !canInstall ||
+        available == null) {
+      return;
+    }
+    final asset = available.asset;
+    if (!available.version.isNewerThan(service.currentVersion)) return;
+    if (!isWeb &&
+        (asset == null ||
+            !service.target.assetSuffixes.any(
+              (suffix) =>
+                  asset.name == 'Segmeris-$suffix' ||
+                  asset.name == 'Segmeris-${available.tag}-$suffix',
+            ) ||
+            !isOfficialUpdateUrl(
+              asset.url,
+              tag: available.tag,
+              assetName: asset.name,
+            ) ||
+            available.checksumsUrl == null ||
+            !isOfficialUpdateUrl(
+              available.checksumsUrl!,
+              tag: available.tag,
+              assetName: 'SHA256SUMS',
+            ))) {
+      return;
+    }
+    _timer?.cancel();
+    final cancel = _cancel = Completer<void>();
+    _resetTransfer();
+    error = null;
+    notifyListeners();
+    try {
+      final outcome = await _installer(
+        (
+          tag: available.tag,
+          version: available.version.core,
+          build: available.version.build,
+          name: asset?.name ?? '',
+          size: asset?.size ?? 0,
+          digest: asset?.digest,
+        ),
+        cancel,
+        (fraction) {
+          if (_disposed || cancel.isCompleted) return;
+          progress = fraction;
+          notifyListeners();
+        },
+      );
+      if (!cancel.isCompleted) delivery = outcome;
+    } catch (exception) {
+      if (!cancel.isCompleted) {
+        verificationFailed = exception is FormatException;
+        installFailed = true;
+      }
+    } finally {
+      if (!cancel.isCompleted) cancel.complete();
+      _cancel = null;
+      if (!_disposed) {
+        _schedule();
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<bool> openRelease() async {
     final available = release;
     if (_disposed || opening || available == null) return false;
-    final asset = downloadAsset ? available.asset : null;
-    final url = asset?.url ?? available.pageUrl;
-    if (!isOfficialUpdateUrl(url, tag: available.tag, assetName: asset?.name)) {
+    final url = available.pageUrl;
+    if (!isOfficialUpdateUrl(url, tag: available.tag)) {
       return false;
     }
     opening = true;
@@ -718,6 +900,9 @@ class AppUpdateController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _timer?.cancel();
+    _events?.stop();
+    cancelUpdate();
     service.dispose();
     super.dispose();
   }

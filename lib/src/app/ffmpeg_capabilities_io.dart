@@ -37,11 +37,30 @@ class FfmpegEncoderReport {
   final Map<String, String> diagnostics;
 }
 
+Future<List<int>> _renderNodes() async {
+  final nodes = <int>[];
+  final pattern = RegExp(r'^/dev/dri/renderD(\d+)$');
+  try {
+    await for (final file in Directory('/dev/dri').list(followLinks: false)) {
+      final match = pattern.firstMatch(file.path);
+      if (match != null) nodes.add(int.parse(match[1]!));
+    }
+  } on FileSystemException {
+    return const [];
+  }
+  nodes.sort();
+  return nodes.take(8).toList(growable: false);
+}
+
 Future<FfmpegEncoderReport> probeFfmpegEncoders(
   String executable, {
   required String operatingSystem,
   CommandProbe run = runCommandProbe,
+  List<int>? renderNodes,
 }) async {
+  final nodes = operatingSystem == 'linux'
+      ? (renderNodes ?? await _renderNodes())
+      : const <int>[];
   final candidates = [
     const FfmpegEncoder('NVIDIA NVENC', 'h264_nvenc', true, [
       '-preset',
@@ -54,13 +73,21 @@ Future<FfmpegEncoderReport> probeFfmpegEncoders(
       '-vf',
       'format=nv12',
     ]),
-    if (operatingSystem == 'linux') ...[
-      const FfmpegEncoder('Linux VAAPI', 'h264_vaapi', true, [
-        '-vaapi_device',
-        '/dev/dri/renderD128',
+    if (operatingSystem == 'windows')
+      const FfmpegEncoder('Windows Media Foundation', 'h264_mf', true, [
+        '-hw_encoding',
+        '1',
         '-vf',
-        'format=nv12,hwupload',
+        'format=nv12',
       ]),
+    if (operatingSystem == 'linux') ...[
+      for (final node in nodes)
+        FfmpegEncoder('Linux VAAPI', 'h264_vaapi', true, [
+          '-vaapi_device',
+          '/dev/dri/renderD$node',
+          '-vf',
+          'format=nv12,hwupload',
+        ]),
       const FfmpegEncoder('Linux V4L2 M2M', 'h264_v4l2m2m', true, [
         '-vf',
         'format=nv12',
@@ -81,6 +108,7 @@ Future<FfmpegEncoderReport> probeFfmpegEncoders(
   final unavailable = <FfmpegEncoder>[];
   final diagnostics = <String, String>{};
   for (final candidate in candidates) {
+    if (available.any((item) => item.encoder == candidate.encoder)) continue;
     final result = await run(executable, [
       '-hide_banner',
       '-loglevel',
@@ -100,6 +128,8 @@ Future<FfmpegEncoderReport> probeFfmpegEncoders(
       'null',
       '-',
     ]);
+    unavailable.removeWhere((item) => item.encoder == candidate.encoder);
+    diagnostics.remove(candidate.label);
     (result.success ? available : unavailable).add(candidate);
     if (!result.success && result.diagnostic.isNotEmpty) {
       diagnostics[candidate.label] = const LineSplitter()

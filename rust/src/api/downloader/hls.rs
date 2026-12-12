@@ -95,7 +95,7 @@ pub(super) fn download_and_merge(
 ) -> Result<()> {
     if concurrency > 1 {
         match download_and_merge_once(
-            playlist.clone(),
+            &playlist,
             base_url.clone(),
             concurrency,
             retries,
@@ -130,7 +130,7 @@ pub(super) fn download_and_merge(
     }
 
     download_and_merge_once(
-        playlist,
+        &playlist,
         base_url,
         1,
         retries,
@@ -555,7 +555,7 @@ pub(super) fn resolve_hls_crypto(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn download_and_merge_once(
-    playlist: MediaPlaylist,
+    playlist: &MediaPlaylist,
     base_url: Option<Url>,
     concurrency: usize,
     retries: u8,
@@ -577,7 +577,7 @@ pub(super) fn download_and_merge_once(
         );
     }
     let media_sequence = playlist.media_sequence;
-    let segments = playlist.segments;
+    let segments = &playlist.segments;
     let total = segments.len();
     if total == 0 {
         bail!("MediaPlaylist contains no segments");
@@ -645,7 +645,7 @@ pub(super) fn download_and_merge_once(
     let mut segment_range_cursor = None;
     let mut map_range_cursor = None;
     let mut previous_map = None;
-    let mut current_init = None;
+    let mut current_init: Option<Arc<HlsResourceRequest>> = None;
     let mut init_cache: HashMap<String, Arc<HlsInitialization>> = HashMap::new();
     let mut init_bytes = Vec::with_capacity(total);
     let mut init_cache_size = 0usize;
@@ -662,8 +662,12 @@ pub(super) fn download_and_merge_once(
             )?,
         });
 
-        let map_changed = segment.map != previous_map;
-        let init_request = if map_changed {
+        if segment.map.as_ref() == previous_map {
+            init_requests.push(current_init.clone());
+            init_bytes.push(init_bytes.last().cloned().flatten());
+            continue;
+        }
+        let init_request = {
             match segment.map.as_ref() {
                 Some(map) => {
                     if map
@@ -673,22 +677,20 @@ pub(super) fn download_and_merge_once(
                     {
                         bail!("Encrypted EXT-X-MAP requires an explicit AES-128 IV");
                     }
-                    Some(HlsResourceRequest {
+                    Some(Arc::new(HlsResourceRequest {
                         url: resolve_url(&map.uri)?,
                         byte_range: resolve_hls_byte_range(
                             &map.uri,
                             map.byte_range.as_ref(),
                             &mut map_range_cursor,
                         )?,
-                    })
+                    }))
                 }
                 None => {
                     map_range_cursor = None;
                     None
                 }
             }
-        } else {
-            current_init.clone()
         };
         current_init = init_request.clone();
         let init = if let Some(request) = &init_request {
@@ -743,7 +745,7 @@ pub(super) fn download_and_merge_once(
             None
         };
         init_bytes.push(init);
-        previous_map = segment.map.clone();
+        previous_map = segment.map.as_ref();
         init_requests.push(init_request);
     }
 
@@ -799,17 +801,17 @@ pub(super) fn download_and_merge_once(
                     }
 
                     let result = (|| -> Result<()> {
-                        let segment_request = segment_requests[idx].clone();
-                        let init_request = init_requests[idx].clone();
-                        let key = segment_crypto.get(idx).cloned().flatten();
+                        let segment_request = &segment_requests[idx];
+                        let init_request = init_requests[idx].as_deref();
+                        let key = segment_crypto[idx].as_ref();
                         let file_name = format!("{}_{:05}.part", segment_prefix, idx);
                         let tmp_path = temp_dir.join(file_name);
                         let resource_key = hls_segment_cache_key(
                             media_sequence,
                             idx,
-                            &segment_request,
-                            init_request.as_ref(),
-                            key.as_ref(),
+                            segment_request,
+                            init_request,
+                            key,
                             &headers,
                         );
 
@@ -833,9 +835,9 @@ pub(super) fn download_and_merge_once(
                         stream::download_segment_to_cache(
                             &client,
                             &headers,
-                            &segment_request,
+                            segment_request,
                             init_bytes[idx].as_ref().map(|data| data.bytes.as_slice()),
-                            key.as_ref(),
+                            key,
                             retries,
                             &tmp_path,
                             &cache_key,
@@ -1170,7 +1172,7 @@ mod regression_tests {
         let dir = crate::test_http::TestDirectory::new("hls-redirect");
         let output = dir.path().join("assembled.bin");
         download_and_merge_once(
-            media,
+            &media,
             Some(playlist_base_url(&effective_media)),
             1,
             1,
@@ -1212,7 +1214,7 @@ mod regression_tests {
         let output = dir.join("assembled.bin");
         for _ in 0..2 {
             download_and_merge_once(
-                playlist.clone(),
+                &playlist,
                 Some(Url::parse(&format!("{url}/")).unwrap()),
                 2,
                 1,
@@ -1255,7 +1257,7 @@ mod regression_tests {
     #[test]
     fn live_playlist_is_not_reported_as_complete() {
         let result = download_and_merge_once(
-            MediaPlaylist::default(),
+            &MediaPlaylist::default(),
             None,
             1,
             1,

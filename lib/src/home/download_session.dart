@@ -1,6 +1,5 @@
 import 'package:segmeris/src/home/download_task_request.dart';
 import 'package:segmeris/src/home/home_page_controller.dart';
-import 'package:segmeris/src/home/home_widgets.dart';
 
 /// Versioned journal codec. A corrupt schema is surfaced instead of silently
 /// replacing the user's history with an empty list.
@@ -13,6 +12,15 @@ class DownloadSession {
   final List<HomeDownloadTask> tasks;
   final List<DownloadRecord> history;
   final Map<String, DownloadTaskRequest> requests;
+
+  DownloadSession unfinishedOnly() {
+    final unfinished = tasks.where((task) => !task.isCompleted).toList();
+    return DownloadSession(
+      tasks: unfinished,
+      history: const [],
+      requests: {for (final task in unfinished) task.id: ?requests[task.id]},
+    );
+  }
 
   Map<String, dynamic> toJson() => {
     'version': 1,

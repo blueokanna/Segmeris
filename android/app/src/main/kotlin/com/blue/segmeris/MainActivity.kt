@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
     private var mediaChannel: MethodChannel? = null
+    private var updateChannel: MethodChannel? = null
     private var fileIo: MediaStoreIoQueue? = null
 
     companion object {
@@ -53,6 +54,7 @@ class MainActivity : FlutterActivity() {
         Log.i(TAG, "✅ Flutter engine configured")
 
         closeFileIo()
+        updateChannel = UpdateInstaller(this).register(flutterEngine.dartExecutor.binaryMessenger)
         val mainHandler = Handler(Looper.getMainLooper())
         val ioQueue = MediaStoreIoQueue { callback -> mainHandler.post(callback) }
         val appContext = applicationContext
@@ -208,6 +210,8 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun closeFileIo() {
+        updateChannel?.setMethodCallHandler(null)
+        updateChannel = null
         mediaChannel?.setMethodCallHandler(null)
         mediaChannel = null
         fileIo?.close()

@@ -32,6 +32,12 @@ FFMPEG_FLAGS = (
     "--enable-indev=lavfi", "--disable-outdevs", "--pkg-config-flags=--static",
 )
 X264_FLAGS = ("--enable-static", "--enable-pic", "--disable-cli", "--disable-opencl")
+GITHUB_SOURCES = {"x264": "mirror/x264", "nv-codec-headers": "FFmpeg/nv-codec-headers"}
+REQUIRED_ENCODERS = {
+    "Windows": {"h264_nvenc", "h264_amf", "h264_qsv", "h264_mf"},
+    "Linux": {"h264_nvenc", "h264_vaapi", "h264_qsv", "h264_v4l2m2m"},
+    "Darwin": {"h264_videotoolbox"},
+}
 
 
 class MediaToolsError(RuntimeError):
@@ -55,8 +61,10 @@ def verify_hash(path, expected):
 def trusted_source_url(value, project):
     uri = urlparse(value)
     expected_host = "ffmpeg.org" if project == "ffmpeg" else "codeload.github.com"
-    if project == "x264" and not re.fullmatch(r"/mirror/x264/tar\.gz/[a-f0-9]{40}", uri.path):
-        raise MediaToolsError("Expected a commit archive from mirror/x264")
+    if project != "ffmpeg":
+        repo = GITHUB_SOURCES.get(project)
+        if not repo or not re.fullmatch(rf"/{re.escape(repo)}/tar\.gz/[a-f0-9]{{40}}", uri.path):
+            raise MediaToolsError(f"Expected a pinned {project} commit archive")
     if (uri.scheme != "https" or uri.hostname != expected_host or uri.port not in (None, 443)
             or uri.username or uri.password or uri.query or uri.fragment
             or "\\" in value or not uri.path.startswith("/")):
@@ -66,7 +74,7 @@ def trusted_source_url(value, project):
 
 def load_lock(path):
     lock = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    if lock.get("schema_version") != 1 or set(lock.get("sources", {})) != {"ffmpeg", "x264"}:
+    if lock.get("schema_version") != 1 or set(lock.get("sources", {})) != {"ffmpeg", *GITHUB_SOURCES}:
         raise MediaToolsError("Unsupported media source lock schema")
     for name, source in lock["sources"].items():
         if not re.fullmatch(r"[0-9a-f]{64}", source.get("sha256", "")):
@@ -84,7 +92,8 @@ def load_lock(path):
 
 class OfficialRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, msg, headers, newurl):
-        project = "ffmpeg" if urlparse(request.full_url).hostname == "ffmpeg.org" else "x264"
+        original = urlparse(request.full_url)
+        project = "ffmpeg" if original.hostname == "ffmpeg.org" else original.path.split("/")[2]
         trusted_source_url(newurl, project)
         return super().redirect_request(request, fp, code, msg, headers, newurl)
 
@@ -132,7 +141,7 @@ def download(url, directory, project, expected_hash=None):
     return destination
 
 
-def safe_extract(archive_path, destination):
+def safe_extract(archive_path, destination, *, required_file="configure"):
     """Extract only ordinary files/directories; reject every link/special entry."""
     destination = Path(destination)
     if destination.exists() or destination.is_symlink():
@@ -178,8 +187,8 @@ def safe_extract(archive_path, destination):
                 # Preserve only normal permission bits; never setuid/setgid.
                 target.chmod(member.mode & 0o777)
     root = destination / next(iter(roots))
-    if not (root / "configure").is_file():
-        raise MediaToolsError("Source archive is missing its configure script")
+    if not (root / required_file).is_file():
+        raise MediaToolsError(f"Source archive is missing {required_file}")
     return root
 
 
@@ -249,8 +258,20 @@ def shell_path(path, windows):
 def configure_commands(x264_prefix, ffmpeg_prefix, windows, compiler):
     x264 = ["./configure", "--prefix=" + x264_prefix, *X264_FLAGS]
     ffmpeg = ["./configure", "--prefix=" + ffmpeg_prefix, "--cc=" + compiler, *FFMPEG_FLAGS]
+    if windows or platform.system() == "Linux":
+        ffmpeg.extend(["--enable-ffnvcodec", "--enable-nvenc"])
     if windows:
-        ffmpeg.extend(["--target-os=mingw32", "--extra-ldflags=-static -static-libgcc -static-libstdc++"])
+        # AMF/NVENC load the display driver at runtime. Link only the Intel
+        # dispatcher, never a specific device implementation, into the tools.
+        ffmpeg.extend(["--target-os=mingw32", "--enable-amf", "--enable-d3d11va",
+                       "--enable-libvpl", "--enable-mediafoundation",
+                       "--extra-ldflags=-static -static-libgcc -static-libstdc++",
+                       "--extra-libs=-lstdc++ -lole32 -ladvapi32 -lsetupapi -lcfgmgr32"])
+    elif platform.system() == "Linux":
+        ffmpeg.extend(["--enable-vaapi", "--enable-libdrm", "--enable-libmfx", "--enable-v4l2-m2m"])
+    elif platform.system() == "Darwin":
+        ffmpeg.extend(["--enable-videotoolbox", "--enable-coremedia", "--enable-corevideo",
+                       "--enable-corefoundation"])
     return x264, ffmpeg
 
 
@@ -281,6 +302,17 @@ def probe_media(ffprobe, path):
     return data
 
 
+def verify_encoder_inventory(listing, system):
+    # A CI machine can validate the build contract without having a GPU.
+    encoders = {fields[1] for row in listing.splitlines()
+                if len(fields := row.split()) >= 2 and fields[0].startswith("V")}
+    required = {"libx264"} | REQUIRED_ENCODERS.get(system, set())
+    missing = required - encoders
+    if missing:
+        raise MediaToolsError(f"Missing {system} video encoders: {', '.join(sorted(missing))}")
+    return sorted(required)
+
+
 def verify_tools(tools):
     """Actually encode, mux, probe and decode; never substitute capability strings."""
     ffmpeg, ffprobe = tool_paths(tools)
@@ -288,7 +320,10 @@ def verify_tools(tools):
     ffprobe_version = run([ffprobe, "-version"], capture=True, timeout=30)
     configuration = next((line for line in ffmpeg_version.splitlines() if line.startswith("configuration:")), "")
     verify_cpu_configuration(configuration)
+    listing = run([ffmpeg, "-hide_banner", "-encoders"], capture=True, timeout=30)
+    encoders = verify_encoder_inventory(listing, platform.system())
     report = {"ffmpeg_version": ffmpeg_version.splitlines()[0],
+              "compiled_video_encoders": encoders,
               "ffprobe_version": ffprobe_version.splitlines()[0], "configuration": configuration}
     with tempfile.TemporaryDirectory(prefix="segmeris-media-smoke-") as temporary:
         work = Path(temporary)
@@ -332,7 +367,8 @@ def verify_native_dependencies(tools):
                       "secur32.dll", "ntdll.dll", "imm32.dll", "comdlg32.dll", "version.dll", "winmm.dll",
                       "mfplat.dll", "evr.dll", "dxva2.dll", "d3d11.dll", "d3d9.dll", "opengl32.dll",
                       "winspool.drv", "wldap32.dll", "powrprof.dll", "avicap32.dll", "avrt.dll", "rpcrt4.dll",
-                      "psapi.dll", "shlwapi.dll", "ksuser.dll", "vfw32.dll"}
+                      "psapi.dll", "shlwapi.dll", "ksuser.dll", "vfw32.dll", "cfgmgr32.dll",
+                      "setupapi.dll", "dxgi.dll", "dwmapi.dll", "propsys.dll"}
             unexpected = [name for name in dlls if name.lower() not in system and not name.lower().startswith(("api-ms-win-", "ext-ms-win-"))]
             if not dlls or unexpected:
                 raise MediaToolsError(f"Windows tool has unbundled/non-system DLL imports: {unexpected or 'no import table'}")
@@ -392,7 +428,7 @@ def build(prefix, work, lock_path=DEFAULT_LOCK, jobs=None):
     windows, compiler, bash = build_environment()
     work.mkdir(parents=True, exist_ok=True)
     # Reusing pinned download bytes is safe; source/build/install trees are never overwritten.
-    for name in ("x264-source", "ffmpeg-source", "x264-install", "ffmpeg-install"):
+    for name in ("x264-source", "ffmpeg-source", "nv-codec-headers-source", "x264-install", "ffmpeg-install"):
         require_fresh(work / name)
     archives = {}
     for name, source in lock["sources"].items():
@@ -401,7 +437,9 @@ def build(prefix, work, lock_path=DEFAULT_LOCK, jobs=None):
     signature = download(ffmpeg_lock["signature_url"], work / "downloads", "ffmpeg")
     public_key = download(ffmpeg_lock["signing_key_url"], work / "downloads", "ffmpeg")
     fingerprint = verify_signature(archives["ffmpeg"], signature, public_key, ffmpeg_lock["signing_key_fingerprint"], work)
-    sources = {name: safe_extract(path, work / (name + "-source")) for name, path in archives.items()}
+    sources = {name: safe_extract(path, work / (name + "-source"),
+                                  required_file="Makefile" if name == "nv-codec-headers" else "configure")
+               for name, path in archives.items()}
     x264_prefix = work / "x264-install"
     ffmpeg_prefix = work / "ffmpeg-install"
     x264_command, ffmpeg_command = configure_commands(shell_path(x264_prefix, windows), shell_path(ffmpeg_prefix, windows), windows, compiler)
@@ -421,8 +459,10 @@ def build(prefix, work, lock_path=DEFAULT_LOCK, jobs=None):
               "compiler_target": run([compiler, "-dumpmachine"], capture=True, timeout=30).strip(),
               "source_signature_primary_fingerprint": fingerprint, "commands": [],
               "environment": {"CC": compiler, "PKG_CONFIG_PATH": environment["PKG_CONFIG_PATH"], "LDFLAGS": environment.get("LDFLAGS", "")}}
-    for project, configure in (("x264", x264_command), ("ffmpeg", ffmpeg_command)):
-        for command in (configure, ["make", f"-j{parallelism}"], ["make", "install"]):
+    for project, configure in (("x264", x264_command), ("nv-codec-headers", None), ("ffmpeg", ffmpeg_command)):
+        commands = ([configure, ["make", f"-j{parallelism}"], ["make", "install"]] if configure else
+                    [["make", "install", "PREFIX=" + shell_path(x264_prefix, windows)]])
+        for command in commands:
             recipe["commands"].append({"project": project, "cwd": str(sources[project]), "argv": command})
             # Pass every value as an argv entry; never interpolate paths into shell code.
             run([bash, "--noprofile", "--norc", "-c", 'exec "$@"', "segmeris-build", *command], cwd=sources[project], env=environment)
@@ -445,6 +485,12 @@ def build(prefix, work, lock_path=DEFAULT_LOCK, jobs=None):
         shutil.copy2(Path(__file__), bundle / "sources/bundle_ffmpeg.py")
         shutil.copy2(sources["ffmpeg"] / "COPYING.GPLv2", bundle / "licenses/FFmpeg-COPYING.GPLv2")
         shutil.copy2(sources["x264"] / "COPYING", bundle / "licenses/x264-COPYING")
+        shutil.copy2(sources["nv-codec-headers"] / "include/ffnvcodec/nvEncodeAPI.h",
+                     bundle / "licenses/nvEncodeAPI.h")
+        if windows:
+            runtime = Path(shutil.which(compiler)).resolve().parent.parent
+            for package in ("amf-headers", "libvpl"):
+                shutil.copytree(runtime / "share/licenses" / package, bundle / "licenses" / package)
         license_text = next((sources["ffmpeg"] / name for name in ("LICENSE.md", "LICENSE") if (sources["ffmpeg"] / name).is_file()), None)
         if license_text is None:
             raise MediaToolsError("FFmpeg source license notice is missing")

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:segmeris/src/app/app_symbols.dart';
 import 'package:segmeris/src/app/app_localizations.dart';
 import 'package:segmeris/src/home/home_widgets.dart';
 import 'package:segmeris/src/rust/api/downloader.dart';
@@ -22,6 +23,7 @@ Future<MediaCandidate?> showDownloadOptionsDialog(
     return Future<MediaCandidate?>.value();
   }
   return showDialog<MediaCandidate>(
+    animationStyle: SegmerisMotion.overlay(context),
     context: context,
     builder: (context) => _DownloadOptionsDialog(
       inspection: inspection,
@@ -140,7 +142,7 @@ class _DownloadOptionsDialogState extends State<_DownloadOptionsDialog> {
                           Navigator.of(context).pop();
                           widget.onQrLogin!();
                         },
-                        icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                        icon: const Icon(AppSymbols.qrCode2, size: 18),
                         label: Text(l.text('qr_login_title')),
                       ),
                     if (widget.onOpenAuthBrowser != null)
@@ -149,10 +151,7 @@ class _DownloadOptionsDialogState extends State<_DownloadOptionsDialog> {
                           Navigator.of(context).pop();
                           widget.onOpenAuthBrowser!();
                         },
-                        icon: const Icon(
-                          Icons.open_in_browser_rounded,
-                          size: 18,
-                        ),
+                        icon: const Icon(AppSymbols.openInBrowser, size: 18),
                         label: Text(l.text('auth_browser_open')),
                       ),
                   ],
@@ -168,7 +167,7 @@ class _DownloadOptionsDialogState extends State<_DownloadOptionsDialog> {
         ),
         FilledButton.icon(
           onPressed: () => Navigator.of(context).pop(_selected),
-          icon: const Icon(Icons.download_rounded, size: 18),
+          icon: const Icon(AppSymbols.download, size: 18),
           label: Text(l.text('start_download')),
         ),
       ],

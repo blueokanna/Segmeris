@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:segmeris/src/app/app_symbols.dart';
 import 'package:segmeris/src/app/app_localizations.dart';
 import 'package:segmeris/src/app/app_theme.dart';
 import 'package:segmeris/src/home/home_widgets.dart';
@@ -38,7 +39,7 @@ class HomeInputCard extends StatelessWidget {
   final bool analyzing;
   final bool keepTemp;
   final String? chosenDir;
-  final VoidCallback onPickDir;
+  final VoidCallback? onPickDir;
   final VoidCallback onResetDir;
   final VoidCallback onAnalyze;
   final VoidCallback onDownload;
@@ -52,8 +53,8 @@ class HomeInputCard extends StatelessWidget {
 
     return SectionCard(
       title: l.text('input_source'),
-      subtitle: l.text('app_subtitle'),
-      icon: Icons.travel_explore_rounded,
+      icon: AppSymbols.travelExplore,
+      iconShape: MaterialShapes.sunny,
       child: Form(
         key: formKey,
         child: Column(
@@ -74,14 +75,14 @@ class HomeInputCard extends StatelessWidget {
                 decoration: InputDecoration(
                   labelText: l.text('input_source'),
                   hintText: l.text('source_hint'),
-                  prefixIcon: const Icon(Icons.link_rounded),
+                  prefixIcon: const Icon(AppSymbols.link),
                   suffixIcon: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (value.text.isNotEmpty)
                         IconButton(
                           onPressed: analyzing ? null : urlController.clear,
-                          icon: const Icon(Icons.close_rounded),
+                          icon: const Icon(AppSymbols.close),
                           tooltip: l.text('clear'),
                         ),
                       IconButton(
@@ -105,7 +106,7 @@ class HomeInputCard extends StatelessWidget {
                                   ),
                                 );
                               },
-                        icon: const Icon(Icons.content_paste_rounded),
+                        icon: const Icon(AppSymbols.contentPaste),
                         tooltip: l.text('paste'),
                       ),
                     ],
@@ -126,7 +127,7 @@ class HomeInputCard extends StatelessWidget {
               // normal keyboard (not the IME "privacy keyboard") is shown.
               decoration: InputDecoration(
                 labelText: l.text('file_name'),
-                prefixIcon: const Icon(Icons.video_file_outlined),
+                prefixIcon: const Icon(AppSymbols.videoFile),
               ),
               validator: (value) {
                 if (value == null || value.trim().isEmpty) {
@@ -154,15 +155,21 @@ class HomeInputCard extends StatelessWidget {
                     AnimatedRotation(
                       duration: SegmerisMotion.duration(
                         context,
-                        const Duration(milliseconds: 260),
+                        SegmerisMotion.medium,
                       ),
+                      curve: SegmerisMotion.spatial,
                       turns: chosenDir == null ? 0 : 0.02,
-                      child: Icon(Icons.folder_open_rounded, color: cs.primary),
+                      child: Icon(AppSymbols.folderOpen, color: cs.primary),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        chosenDir ?? l.text('default_location'),
+                        chosenDir ??
+                            l.text(
+                              onPickDir == null
+                                  ? 'server_output_location'
+                                  : 'default_location',
+                            ),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: t.textTheme.bodySmall?.copyWith(
@@ -181,8 +188,9 @@ class HomeInputCard extends StatelessWidget {
                       child: chosenDir != null
                           ? IconButton(
                               key: const ValueKey('reset-directory'),
+                              tooltip: l.text('reset_default'),
                               onPressed: onResetDir,
-                              icon: const Icon(Icons.restart_alt_rounded),
+                              icon: const Icon(AppSymbols.restartAlt),
                             )
                           : const SizedBox(
                               key: ValueKey('directory-placeholder'),
@@ -203,17 +211,25 @@ class HomeInputCard extends StatelessWidget {
                     context,
                     SegmerisMotion.medium,
                   ),
-                  curve: SegmerisMotion.emphasized,
+                  curve: SegmerisMotion.spatial,
                   scale: analyzing ? 0.98 : 1,
                   child: OutlinedButton.icon(
+                    style: const ButtonStyle(
+                      sizeVariant: ButtonSizeVariant.medium,
+                    ),
                     onPressed: analyzing ? null : onAnalyze,
                     icon: analyzing
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                            child: TickerMode(
+                              enabled: SegmerisMotion.enabled(context),
+                              child: const CircularProgressIndicator(
+                                strokeWidth: 2,
+                              ),
+                            ),
                           )
-                        : const Icon(Icons.manage_search_rounded),
+                        : const Icon(AppSymbols.manageSearch),
                     label: Text(l.text('analyze')),
                   ),
                 );
@@ -222,11 +238,14 @@ class HomeInputCard extends StatelessWidget {
                     context,
                     SegmerisMotion.medium,
                   ),
-                  curve: SegmerisMotion.emphasized,
+                  curve: SegmerisMotion.spatial,
                   scale: running ? 0.98 : 1,
                   child: FilledButton.icon(
+                    style: const ButtonStyle(
+                      sizeVariant: ButtonSizeVariant.medium,
+                    ),
                     onPressed: analyzing ? null : onDownload,
-                    icon: const Icon(Icons.download_rounded),
+                    icon: const Icon(AppSymbols.download),
                     label: Text(l.text('download')),
                   ),
                 );
@@ -253,11 +272,7 @@ class HomeInputCard extends StatelessWidget {
             const SizedBox(height: 12),
             Row(
               children: [
-                Icon(
-                  Icons.info_outline_rounded,
-                  size: 16,
-                  color: cs.onSurfaceVariant,
-                ),
+                Icon(AppSymbols.info, size: 16, color: cs.onSurfaceVariant),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(

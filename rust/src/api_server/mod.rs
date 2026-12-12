@@ -412,15 +412,19 @@ fn accepted_download(task_id: &str) -> Response<Body> {
 }
 
 fn handle_status(task_id: String, tasks: &TaskStore) -> Response<Body> {
-    match tasks.get(&task_id) {
-        Some(status) => match nextjson::to_string(&status) {
+    match tasks.resume_status(&task_id) {
+        Err(_) => json_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            r#"{"error":"Cannot verify completed output"}"#,
+        ),
+        Ok(Some(status)) => match nextjson::to_string(&status) {
             Ok(payload) => json_response(StatusCode::OK, &payload),
             Err(error) => {
                 let message = format!(r#"{{"error":"{}"}}"#, escape_json(&error.to_string()));
                 json_response(StatusCode::INTERNAL_SERVER_ERROR, &message)
             }
         },
-        None => {
+        Ok(None) => {
             let payload = format!(
                 r#"{{"error":"Task not found","task_id":"{}"}}"#,
                 escape_json(&task_id)

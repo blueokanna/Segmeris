@@ -29,20 +29,60 @@ void main() {
         run: (_, args) async {
           final encoder = args[args.indexOf('-c:v') + 1];
           tried.add(encoder);
+          if (encoder == 'h264_mf') {
+            expect(args[args.indexOf('-hw_encoding') + 1], '1');
+          }
           return CommandProbeResult(
             encoder != 'h264_amf',
             diagnostic: 'No compatible AMF device',
           );
         },
       );
-      expect(tried, ['h264_nvenc', 'h264_amf', 'h264_qsv', 'libx264']);
+      expect(tried, [
+        'h264_nvenc',
+        'h264_amf',
+        'h264_qsv',
+        'h264_mf',
+        'libx264',
+      ]);
       expect(report.available.map((encoder) => encoder.label), [
         'NVIDIA NVENC',
         'Intel Quick Sync',
+        'Windows Media Foundation',
         'CPU libx264',
       ]);
       expect(report.unavailable.single.label, 'AMD AMF');
       expect(report.diagnostics['AMD AMF'], 'No compatible AMF device');
+    },
+  );
+
+  test(
+    'VAAPI selects a working secondary device and drops stale failures',
+    () async {
+      final tried = <String>[];
+      final report = await probeFfmpegEncoders(
+        'ffmpeg',
+        operatingSystem: 'linux',
+        renderNodes: [128, 129, 130],
+        run: (_, args) async {
+          if (!args.contains('-vaapi_device')) {
+            return const CommandProbeResult(false);
+          }
+          final device = args[args.indexOf('-vaapi_device') + 1];
+          tried.add(device);
+          return CommandProbeResult(
+            device.endsWith('129'),
+            diagnostic: 'unsupported',
+          );
+        },
+      );
+      expect(tried, ['/dev/dri/renderD128', '/dev/dri/renderD129']);
+      expect(report.available.single.label, 'Linux VAAPI');
+      expect(
+        report.unavailable.map((item) => item.label),
+        isNot(contains('Linux VAAPI')),
+      );
+      expect(report.diagnostics, isEmpty);
     },
   );
 

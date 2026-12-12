@@ -8,10 +8,32 @@ import 'platform_utils.dart';
 // see `platform_utils_stub.dart` for why this ignore is required.
 // ignore_for_file: unused_element
 
-Future<PlatformCapabilitySnapshot> probeDesktopCapabilities() async {
+Future<PlatformCapabilitySnapshot>? _pending;
+PlatformCapabilitySnapshot? _last;
+final _age = Stopwatch();
+
+Future<PlatformCapabilitySnapshot> probeDesktopCapabilities() {
+  final last = _last;
+  if (last != null && _age.elapsed < const Duration(minutes: 1)) {
+    return Future.value(last);
+  }
+  return _pending ??= _inspectDesktop()
+      .then((snapshot) {
+        _last = snapshot;
+        _age
+          ..reset()
+          ..start();
+        return snapshot;
+      })
+      .whenComplete(() => _pending = null);
+}
+
+Future<PlatformCapabilitySnapshot> _inspectDesktop() async {
   final notes = <String>[];
-  final ffmpeg = await _resolveFfmpeg();
-  final ytdlpAvailable = await _resolveYtdlp();
+  final (ffmpeg, ytdlpAvailable) = await (
+    _resolveFfmpeg(),
+    _resolveYtdlp(),
+  ).wait;
   var backend = 'Unavailable';
   var accelerated = false;
   var encoders = <String>[];

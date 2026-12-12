@@ -1,6 +1,6 @@
 [package]
 name = "rust_lib_segmeris"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 rust-version = "1.89"
 license-file = "../LICENSE"
@@ -18,7 +18,7 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
 anyhow = "1.0.104"
-segmeris-core = { path = "core", version = "=1.1.0", features = ["std"] }
+segmeris-core = { path = "core", version = "=1.1.1", features = ["std"] }
 flutter_rust_bridge = "=2.13.0"
 
 hex = "0.4.3"

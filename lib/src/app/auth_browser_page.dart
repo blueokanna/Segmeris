@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:segmeris/src/app/app_symbols.dart';
 import 'package:segmeris/src/app/app_localizations.dart';
 import 'package:segmeris/src/app/bilibili_qr_login.dart';
 import 'package:segmeris/src/app/external_link.dart';
@@ -151,9 +152,9 @@ class _AuthBrowserPageState extends State<AuthBrowserPage> {
     final l = AppLocalizations.of(context);
     final copied = await copyLink(_targetUrl);
     if (!mounted || !copied) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l.text('auth_browser_link_copied'))),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(l.text('auth_browser_link_copied'))));
   }
 
   Future<void> _importSession() async {
@@ -172,7 +173,11 @@ class _AuthBrowserPageState extends State<AuthBrowserPage> {
     final cookiesByName = <String, Cookie>{};
     // The sign-in host issues the session, the media host consumes it; both
     // are asked so a cookie scoped to one of them is never missed.
-    for (final candidateUrl in {widget.initialUrl, activeUrl, widget.sourceUrl}) {
+    for (final candidateUrl in {
+      widget.initialUrl,
+      activeUrl,
+      widget.sourceUrl,
+    }) {
       if (candidateUrl.isEmpty) continue;
       final uri = Uri.tryParse(candidateUrl);
       if (uri == null || !uri.hasScheme) continue;
@@ -190,7 +195,9 @@ class _AuthBrowserPageState extends State<AuthBrowserPage> {
     );
     final userAgent = _normalizeJsValue(rawUserAgent);
     final refererUrl = (await controller.getUrl())?.toString() ?? activeUrl;
-    final reference = widget.sourceUrl.isNotEmpty ? widget.sourceUrl : refererUrl;
+    final reference = widget.sourceUrl.isNotEmpty
+        ? widget.sourceUrl
+        : refererUrl;
     final origin = _originFromUrl(reference);
 
     if (!mounted) return;
@@ -240,14 +247,15 @@ class _AuthBrowserPageState extends State<AuthBrowserPage> {
           IconButton(
             tooltip: l.text('qr_login_title'),
             onPressed: _qrLogin,
-            icon: const Icon(Icons.qr_code_2_rounded),
+            icon: const Icon(AppSymbols.qrCode2),
           ),
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(3),
           child: _loading
               ? LinearProgressIndicator(
-                  value: _progress > 0 && _progress < 1 ? _progress : null)
+                  value: _progress > 0 && _progress < 1 ? _progress : null,
+                )
               : const SizedBox(height: 3),
         ),
       ),
@@ -275,14 +283,14 @@ class _AuthBrowserPageState extends State<AuthBrowserPage> {
                         onSubmitted: (_) => _openTypedUrl(),
                         decoration: InputDecoration(
                           labelText: l.text('auth_browser_address'),
-                          prefixIcon: const Icon(Icons.language_rounded),
+                          prefixIcon: const Icon(AppSymbols.language),
                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
                     FilledButton.tonalIcon(
                       onPressed: _openTypedUrl,
-                      icon: const Icon(Icons.arrow_forward_rounded),
+                      icon: const Icon(AppSymbols.arrowForward),
                       label: Text(l.text('auth_browser_go')),
                     ),
                   ],
@@ -296,16 +304,17 @@ class _AuthBrowserPageState extends State<AuthBrowserPage> {
               children: [
                 IconButton(
                   onPressed: _canGoBack ? () => _controller?.goBack() : null,
-                  icon: const Icon(Icons.arrow_back_rounded),
+                  icon: const Icon(AppSymbols.arrowBack),
                 ),
                 IconButton(
-                  onPressed:
-                      _canGoForward ? () => _controller?.goForward() : null,
-                  icon: const Icon(Icons.arrow_forward_rounded),
+                  onPressed: _canGoForward
+                      ? () => _controller?.goForward()
+                      : null,
+                  icon: const Icon(AppSymbols.arrowForward),
                 ),
                 IconButton(
                   onPressed: () => _controller?.reload(),
-                  icon: const Icon(Icons.refresh_rounded),
+                  icon: const Icon(AppSymbols.refresh),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -321,12 +330,12 @@ class _AuthBrowserPageState extends State<AuthBrowserPage> {
                 IconButton(
                   tooltip: l.text('auth_browser_open_external'),
                   onPressed: _openInSystemBrowser,
-                  icon: const Icon(Icons.open_in_new_rounded),
+                  icon: const Icon(AppSymbols.openInNew),
                 ),
                 IconButton(
                   tooltip: l.text('auth_browser_copy_link'),
                   onPressed: _copyCurrentUrl,
-                  icon: const Icon(Icons.link_rounded),
+                  icon: const Icon(AppSymbols.link),
                 ),
               ],
             ),
@@ -467,14 +476,15 @@ class _AuthBrowserPageState extends State<AuthBrowserPage> {
                     child: OutlinedButton(
                       onPressed: () => Navigator.of(context).maybePop(),
                       child: Text(
-                          MaterialLocalizations.of(context).cancelButtonLabel),
+                        MaterialLocalizations.of(context).cancelButtonLabel,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: FilledButton.icon(
                       onPressed: _importSession,
-                      icon: const Icon(Icons.verified_user_rounded),
+                      icon: const Icon(AppSymbols.verifiedUser),
                       label: Text(l.text('auth_browser_import')),
                     ),
                   ),

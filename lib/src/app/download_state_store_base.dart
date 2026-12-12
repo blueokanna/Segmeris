@@ -9,7 +9,8 @@ abstract class DownloadStateStore {
   Future<Map<String, dynamic>?> load();
 
   /// Captures a JSON copy at invocation, before waiting for earlier operations.
-  Future<void> save(Map<String, dynamic> data);
+  /// With [replaceBackup], recovery copies also receive the new snapshot.
+  Future<void> save(Map<String, dynamic> data, {bool replaceBackup = false});
 }
 
 class DownloadStateStoreException implements Exception {
@@ -44,7 +45,7 @@ class MemoryDownloadStateStore implements DownloadStateStore {
   });
 
   @override
-  Future<void> save(Map<String, dynamic> data) {
+  Future<void> save(Map<String, dynamic> data, {bool replaceBackup = false}) {
     final String payload;
     try {
       payload = jsonEncode(data);
@@ -102,7 +103,7 @@ abstract class TwoSlotDownloadStateStore implements DownloadStateStore {
   });
 
   @override
-  Future<void> save(Map<String, dynamic> data) {
+  Future<void> save(Map<String, dynamic> data, {bool replaceBackup = false}) {
     final String payload;
     try {
       payload = jsonEncode(data);
@@ -126,6 +127,8 @@ abstract class TwoSlotDownloadStateStore implements DownloadStateStore {
         'checksum': _checksum('$_version:$generation:$payload'),
       });
       await writeSlot(target, contents);
+      // Commit the first copy before replacing the last recoverable generation.
+      if (replaceBackup) await writeSlot(1 - target, contents);
     });
   }
 

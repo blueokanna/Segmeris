@@ -48,6 +48,12 @@ abstract interface class ReattachableDownloadEngine {
   /// Returns true only when an existing server task can be attached to directly.
   /// Transport/authentication failures throw instead of requesting a new source.
   Future<bool> canReattach({required String output});
+
+  /// A concurrent task can finish between the final progress event and export.
+  String? takeResultPath(String output);
+
+  /// Discards client-side resume handles after the journal commits a removal.
+  Future<void> retainRecoveryOutputs(Set<String> outputs);
 }
 
 /// Optional capability for engines that own completed files on another host.
@@ -61,8 +67,10 @@ class FrbDownloadEngine implements DownloadEngine, PausableDownloadEngine {
   const FrbDownloadEngine();
 
   @override
-  Future<bool> setPaused({required String output, required bool paused}) async =>
-      setDownloadPaused(output: output, paused: paused);
+  Future<bool> setPaused({
+    required String output,
+    required bool paused,
+  }) async => setDownloadPaused(output: output, paused: paused);
 
   @override
   Future<void> init() async {}
